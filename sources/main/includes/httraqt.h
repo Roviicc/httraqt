@@ -312,6 +312,8 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         void nextRelogin();
         /// Writes the new login over its bundle, and asks the engine to reload the bundles.
         void rewriteRelogin(const ReloginRequest &request, const LoginBundle &login);
+        /// Notes that the crawl reloaded its bundles.
+        void bundlesReloaded();
         /// Drops every login wall, closes the browser and resumes the crawl.
         void abortRelogin();
         ReloginQueue reloginQueue;
@@ -321,12 +323,13 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         QTimer *reloginTimer = nullptr;
         QList<LoginBundle> heldLogins;
         QString heldLoginsDir;  ///< the project folder the held logins were made for
-        /// Drops the held logins, bundles, address suffixes and login cookies of the project in PROJECTDIR, and its queued login walls.
-        /// WITHLIST also offers to remove the suffixes from its address list file.
-        void dropProjectLogins(const QString &projectDir, bool withList = true);
+        /// Drops the held logins, bundles, address suffixes and login cookies of the project in PROJECTDIR.
+        /// KEEPWALLS keeps its login walls. WITHLIST also offers to remove the suffixes from its address list file.
+        void dropProjectLogins(const QString &projectDir, bool withList = true, bool keepWalls = false);
         QString loginFilesToDrop;  ///< the project whose bundles and login cookies go when the mirror ends
         QStringList cookiesToDrop;  ///< the cookies loginFilesToDrop loses, from loginCookieKeys()
         QSet<QString> bundlesToDrop;  ///< the bundle files Clear saw and no later login rewrote
+        QSet<QString> bundlesUnapplied;  ///< the bundle files a login rewrote and the crawl has not reloaded since
         /// Removes the suffix of the deleted bundles among FILES from PROJECTDIR's addresses and saved profile, and with WITHLIST
         /// from its address list file after asking, as the engine refuses missing bundles.
         void dropBundleSuffixes(const QString &projectDir, const QSet<QString> &files, bool withList = true);
