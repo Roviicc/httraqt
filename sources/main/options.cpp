@@ -884,6 +884,7 @@ void cOptions::initOptions()
     prOptions[ "WarcMaxSize" ] = "";
     prOptions[ "Manifest" ] = 0;
     prOptions[ "Events" ] = 0;
+    prOptions[ "TypeCheck" ] = 1;
 
     for (int j = 1; j <= 8; ++j) {
         QString n;
