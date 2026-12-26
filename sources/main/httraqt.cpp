@@ -1491,8 +1491,6 @@ void HTTraQt::restartWizard()
     typedProjectDir.clear();
     wizardOptionsDir.clear();
     actionProject.clear();
-    optionsLoaded = false;
-    projectOptionsShown = false;
     initOptions();
     readSettings(true);
 
@@ -1642,7 +1640,6 @@ void HTTraQt::loadOptionsFromFile()
     QSettings s(fileName, WIniFormat);
 
     loadOptions(&s);
-    optionsLoaded = true;
 }
 
 
@@ -1806,15 +1803,11 @@ void HTTraQt::getOptions()
     wizardOptionsDir = currentProjectDir();
     currentOptionsFile = projectProfile(currentProjectDir());
 
-    // As in WinHTTrack, a project's own profile wins, and a renamed new project keeps its URLs and options.
+    // As in WinHTTrack, a project's own profile wins, and a new name keeps the URLs and options shown.
     if (currentOptionsFile.length() > 0) {
         readSettings(false); // project
-        optionsLoaded = false;
-        projectOptionsShown = true;
-    } else if (projectOptionsShown && !optionsLoaded) {
-        // Unlike WinHTTrack, a new name after an existing project starts from the defaults (#143).
-        readSettings(true); // global
-        projectOptionsShown = false;
+    } else if (isLinkFile(currentProjectDir() + "/hts-cache/winprofile.ini") || isLinkFile(currentProjectDir() + "/linprofile.ini")) {
+        readSettings(true); // a refused profile gets the defaults, not the options of the project shown before
     }
 }
 
