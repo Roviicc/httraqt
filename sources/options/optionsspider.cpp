@@ -131,3 +131,9 @@ void optionsSpider::initTextPoints()
         spiderForm::editCookiesFile, -1, "CookiesFile", EDITLINE, ""
     };
 }
+
+
+QPlainTextEdit *optionsSpider::aliasesTooLong() const
+{
+    return spiderForm::editHostAlias->toPlainText().toUtf8().size() < HTS_URLMAXSIZE ? nullptr : spiderForm::editHostAlias;
+}
