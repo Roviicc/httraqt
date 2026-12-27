@@ -401,8 +401,6 @@ void OptionsDialog::getFromGUI()
 
 void OptionsDialog::setToGUI()
 {
-    pBuild->holdCleanUrls(true);
-
     for (trWidgets &info : _tabTextInfos) {
         QMetaType::Type optTypeLo = static_cast<QMetaType::Type>(info.value.typeId());// & 0x0f;
 
@@ -564,7 +562,7 @@ void OptionsDialog::setToGUI()
     pBrowser->loadAccept();
     pProxy->loadProxy();
     pBuild->loadBuildString();
-    pBuild->holdCleanUrls(false);
+    pBuild->updateCleanUrls();
 }
 
 
