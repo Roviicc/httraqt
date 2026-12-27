@@ -431,6 +431,8 @@ FOREACH(t
     settingsimport
     skipbutton
     startwait
+    stopagain
+    stopearly
     transfersmenu
     treepane
     typecheck
