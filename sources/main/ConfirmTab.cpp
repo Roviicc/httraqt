@@ -41,7 +41,7 @@ ConfirmTab::ConfirmTab(QWidget *parent, Qt::WindowFlags fl) : QWidget(parent, fl
 
 void ConfirmTab::onRadio(bool)
 {
-    QRadioButton* bu = (QRadioButton*) sender();
+    QRadioButton* bu = static_cast<QRadioButton *>(sender());
 
     disconnect(radioSave, &QRadioButton::toggled, this, &ConfirmTab::onRadio);
     disconnect(radioStart, &QRadioButton::toggled, this, &ConfirmTab::onRadio);
