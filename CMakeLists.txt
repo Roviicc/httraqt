@@ -201,6 +201,7 @@ HTTRAQT_OBJECTS(obj_AcceptDialog SOURCES ${OPT_DIR}/AcceptDialog.cpp MOC ${OPT_D
 IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     HTTRAQT_OBJECTS(obj_browserlogin SOURCES ${MAIN_DIR}/browserlogin.cpp MOC ${MAIN_DIR}/includes/browserlogin.h
         LIBS Qt6::WebEngineWidgets Httrack::httrack)
+    HTTRAQT_OBJECTS(obj_qtbrowserlogin SOURCES ${MAIN_DIR}/qtbrowserlogin.cpp LIBS Qt6::WebEngineWidgets Httrack::httrack)
 ENDIF()
 
 # obj_core holds the other sources. Only the app and whole-window tests link it.
@@ -488,8 +489,32 @@ ENDFOREACH()
 IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     HTTRAQT_ADD_TEST(loginbrowser LIBS obj_browserlogin obj_loginbundle obj_projectfiles obj_scanrules Qt6::WebEngineWidgets Httrack::httrack)
 
+    # Only this copy of the backend has the test table, so the app never exports it.
+    ADD_LIBRARY(obj_qtbrowserlogin_test OBJECT ${MAIN_DIR}/qtbrowserlogin.cpp)
+    TARGET_LINK_LIBRARIES(obj_qtbrowserlogin_test PRIVATE Qt6::WebEngineWidgets Httrack::httrack)
+    HTTRAQT_ADD_TEST(qtbrowserlogin LIBS obj_qtbrowserlogin_test obj_loginbundle obj_projectfiles obj_scanrules
+        Qt6::WebEngineWidgets Httrack::httrack PROPERTIES TIMEOUT 300)
+    # A test that ends the application runs in its own process.
+    SET(qtbrowserlogin_modes qtbrowserlogin_run_exit qtbrowserlogin_quit qtbrowserlogin_quit_in_callback
+        qtbrowserlogin_quit_in_forget)
+    HTTRAQT_ADD_TEST(qtbrowserlogin_run_exit EXE qtbrowserlogin ARGS --run-exit PROPERTIES TIMEOUT 120)
+    HTTRAQT_ADD_TEST(qtbrowserlogin_quit EXE qtbrowserlogin ARGS --quit PROPERTIES TIMEOUT 120)
+    HTTRAQT_ADD_TEST(qtbrowserlogin_quit_in_callback EXE qtbrowserlogin ARGS --quit-in-callback PROPERTIES TIMEOUT 120)
+    HTTRAQT_ADD_TEST(qtbrowserlogin_quit_in_forget EXE qtbrowserlogin ARGS --quit-in-forget PROPERTIES TIMEOUT 120)
+    IF(UNIX AND NOT APPLE)
+        # Offscreen has no foreign windows, so this one runs on xcb under a virtual X server.
+        HTTRAQT_ADD_TEST(qtbrowserlogin_foreign_xcb COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/xcb_run.sh
+            $<TARGET_FILE:qtbrowserlogin_test> --foreign-parent PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+        LIST(APPEND qtbrowserlogin_modes qtbrowserlogin_foreign_xcb)
+    ENDIF()
+    FOREACH(target obj_qtbrowserlogin_test qtbrowserlogin_test)
+        TARGET_COMPILE_DEFINITIONS(${target} PRIVATE HTS_BROWSER_LOGIN_TEST)
+        TARGET_INCLUDE_DIRECTORIES(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/browserlogin)
+    ENDFOREACH()
+
     IF(NOT APPLE)
-        SET_TESTS_PROPERTIES(loginbrowser PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+        SET_TESTS_PROPERTIES(loginbrowser qtbrowserlogin ${qtbrowserlogin_modes} PROPERTIES
+            ENVIRONMENT QT_QPA_PLATFORM=offscreen)
     ENDIF()
 
     HTTRAQT_ADD_TEST(reloginclear APP HOME reloginclear ENV QT_QPA_PLATFORM=offscreen ${TEST_C_LOCALE}
@@ -509,7 +534,8 @@ IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     ENDFOREACH()
 
     # The tests that open a web page. The sanitizer job runs them apart, see build.yml.
-    SET_TESTS_PROPERTIES(addurllogin fontsize fontsize_de loginbrowser loginflow_https loginflow_login loginflow_nodisk loginflow_nologin reloginclear
+    SET_TESTS_PROPERTIES(addurllogin fontsize fontsize_de loginbrowser loginflow_https loginflow_login loginflow_nodisk loginflow_nologin
+        reloginclear qtbrowserlogin ${qtbrowserlogin_modes}
         PROPERTIES LABELS webengine)
 ENDIF()
 
