@@ -417,6 +417,7 @@ FOREACH(t
     langfallback
     langswitch
     linkwizard
+    loginhost
     logoptions
     mainwindow
     menus

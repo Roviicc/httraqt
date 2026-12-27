@@ -98,6 +98,7 @@ int main(int argc, char *argv[])
 
     HTTraQt* mainWidget;
     mainWidget = new HTTraQt(0, Qt::Window);
+    mainWidget->pickDefaultLoginBackend();
     mainWidget->setLangGUI();
     mainWidget->showProjectTitle();
 
@@ -121,6 +122,9 @@ int main(int argc, char *argv[])
         mainWidget->openProjectPath(project);
     }
 
-    return app.exec();
+    const int code = app.exec();
+    // The spec wants every in-memory login profile dropped before the application ends.
+    mainWidget->finishLogins();
+    return code;
 }
 
