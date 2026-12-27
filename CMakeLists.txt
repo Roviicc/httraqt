@@ -201,7 +201,8 @@ HTTRAQT_OBJECTS(obj_AcceptDialog SOURCES ${OPT_DIR}/AcceptDialog.cpp MOC ${OPT_D
 IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     HTTRAQT_OBJECTS(obj_browserlogin SOURCES ${MAIN_DIR}/browserlogin.cpp MOC ${MAIN_DIR}/includes/browserlogin.h
         LIBS Qt6::WebEngineWidgets Httrack::httrack)
-    HTTRAQT_OBJECTS(obj_qtbrowserlogin SOURCES ${MAIN_DIR}/qtbrowserlogin.cpp LIBS Qt6::WebEngineWidgets Httrack::httrack)
+    HTTRAQT_OBJECTS(obj_qtbrowserlogin SOURCES ${MAIN_DIR}/qtbrowserlogin.cpp ${MAIN_DIR}/qtbrowserlogin_filterblock.cpp
+        LIBS Qt6::WebEngineWidgets Httrack::httrack)
 ENDIF()
 
 # obj_core holds the other sources. Only the app and whole-window tests link it.
@@ -496,18 +497,24 @@ IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     HTTRAQT_ADD_TEST(loginbrowser LIBS obj_browserlogin obj_loginbundle obj_projectfiles obj_scanrules Qt6::WebEngineWidgets Httrack::httrack)
 
     # Only this copy of the backend has the test table, so the app never exports it.
-    ADD_LIBRARY(obj_qtbrowserlogin_test OBJECT ${MAIN_DIR}/qtbrowserlogin.cpp)
+    ADD_LIBRARY(obj_qtbrowserlogin_test OBJECT ${MAIN_DIR}/qtbrowserlogin.cpp ${MAIN_DIR}/qtbrowserlogin_filterblock.cpp)
     TARGET_LINK_LIBRARIES(obj_qtbrowserlogin_test PRIVATE Qt6::WebEngineWidgets Httrack::httrack)
     HTTRAQT_ADD_TEST(qtbrowserlogin LIBS obj_qtbrowserlogin_test obj_loginbundle obj_projectfiles obj_scanrules
-        Qt6::WebEngineWidgets Httrack::httrack PROPERTIES TIMEOUT 300)
+        Qt6::WebEngineWidgets Qt6::Test Httrack::httrack PROPERTIES TIMEOUT 300)
     # A test that ends the application runs in its own process.
     SET(qtbrowserlogin_modes qtbrowserlogin_run_exit qtbrowserlogin_quit qtbrowserlogin_quit_in_callback
-        qtbrowserlogin_quit_in_forget qtbrowserlogin_absent_runtime)
+        qtbrowserlogin_quit_in_forget qtbrowserlogin_quit_while_open qtbrowserlogin_absent_runtime)
     HTTRAQT_ADD_TEST(qtbrowserlogin_run_exit EXE qtbrowserlogin ARGS --run-exit PROPERTIES TIMEOUT 120)
     HTTRAQT_ADD_TEST(qtbrowserlogin_quit EXE qtbrowserlogin ARGS --quit PROPERTIES TIMEOUT 120)
     HTTRAQT_ADD_TEST(qtbrowserlogin_quit_in_callback EXE qtbrowserlogin ARGS --quit-in-callback PROPERTIES TIMEOUT 120)
     HTTRAQT_ADD_TEST(qtbrowserlogin_quit_in_forget EXE qtbrowserlogin ARGS --quit-in-forget PROPERTIES TIMEOUT 120)
+    HTTRAQT_ADD_TEST(qtbrowserlogin_quit_while_open EXE qtbrowserlogin ARGS --quit-while-open PROPERTIES TIMEOUT 120)
     HTTRAQT_ADD_TEST(qtbrowserlogin_absent_runtime EXE qtbrowserlogin ARGS --absent-runtime PROPERTIES TIMEOUT 120)
+    IF(NOT APPLE)
+        # macOS runs every test through the event filters already.
+        HTTRAQT_ADD_TEST(qtbrowserlogin_filter EXE qtbrowserlogin ARGS --filter-block PROPERTIES TIMEOUT 120)
+        LIST(APPEND qtbrowserlogin_modes qtbrowserlogin_filter)
+    ENDIF()
     IF(UNIX AND NOT APPLE)
         # Offscreen has no foreign windows, so this one runs on xcb under a virtual X server.
         HTTRAQT_ADD_TEST(qtbrowserlogin_foreign_xcb COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/xcb_run.sh

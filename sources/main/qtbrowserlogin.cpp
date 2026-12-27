@@ -5,8 +5,8 @@
 
 #include "includes/qtbrowserlogin.h"
 #include "includes/loginbundle.h"
+#include "includes/qtbrowserlogin_filterblock.h"
 
-#include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCryptographicHash>
@@ -22,7 +22,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
-#include <QMenu>
 #include <QMutex>
 #include <QNetworkCookie>
 #include <QPointer>
@@ -126,6 +125,7 @@ struct Session {
     bool waitsWipe = false; // opened while its profile had a wipe pending
     bool harvestDeferred = false; // its harvest waits for that wipe
     QPointer<QDialog> window;
+    QPointer<QObject> blocker; // the windows the login blocks, recorded at open
     QWebEngineView *view = nullptr;
     QWebEnginePage *page = nullptr;
     QLineEdit *address = nullptr;
@@ -623,6 +623,39 @@ void finishLater(hts_browser_login_id id)
     }
 }
 
+// macOS shows a window-modal window as a sheet, so it blocks with the event filters for the whole login.
+#ifdef Q_OS_MACOS
+bool blockByFilter = true;
+#else
+bool blockByFilter = false;
+#endif
+
+/// Blocks the input of S's parent until S's window is destroyed, without disabling it. Window modality blocks it
+/// while the window is shown, and hiding lifts that, so the event filters take over AT_HIDE, for the windows blocked
+/// at open.
+void blockParent(Session *s, bool atHide)
+{
+    if (atHide) {
+        if (!s->blocker.isNull() && s->window->windowModality() == Qt::WindowModal) {
+            startParentBlock(s->blocker);
+        }
+
+        return;
+    }
+
+    if (s->parent == nullptr || s->parent->window()->windowHandle() == nullptr) {
+        return;
+    }
+
+    s->blocker = recordParentBlock(s->parent->window(), s->window);
+
+    if (blockByFilter) {
+        startParentBlock(s->blocker);
+    } else {
+        s->window->setWindowModality(Qt::WindowModal);
+    }
+}
+
 /// Starts the harvest of S, which ends it with RESULT once the last cookies had time to arrive.
 void harvest(Session *s, int32_t result)
 {
@@ -649,6 +682,7 @@ void harvest(Session *s, int32_t result)
     noteView(s, result);
 
     if (!s->window.isNull()) {
+        blockParent(s, true);
         s->window->hide();
     }
 
@@ -781,128 +815,6 @@ void clearClicked(hts_browser_login_id id)
     }
 }
 
-/// Does O belong to window TOP? An object belongs to its nearest widget, and a menu to the widget it opens from.
-bool ofWindow(QObject *o, const QWidget *top)
-{
-    while (o != nullptr && !o->isWidgetType()) {
-        o = o->parent();
-    }
-
-    QWidget *w = static_cast<QWidget *>(o);
-
-    while (qobject_cast<QMenu *>(w) != nullptr && w->parentWidget() != nullptr) {
-        w = w->parentWidget();
-    }
-
-    // A floating dock, toolbar or tool window is part of its parent, but any other window is its own.
-    while (w != nullptr && w->window() != top && w->window()->windowType() == Qt::Tool) {
-        w = w->window()->parentWidget();
-    }
-
-    return w != nullptr && w->window() == top;
-}
-
-/// This eats parent input and shortcuts, menu bar included, as macOS shows window-modal dialogs as sheets.
-class ParentBlocker : public QObject
-{
-    public:
-        ParentBlocker(QWidget *top, QWidget *login) : QObject(login), parentWidget(top), parentHandle(top->windowHandle())
-        {
-            parentHandle->installEventFilter(this);
-            qApp->installEventFilter(this);
-        }
-
-        ~ParentBlocker() override
-        {
-            if (!parentHandle.isNull()) {
-                parentHandle->removeEventFilter(this);
-            }
-
-            qApp->removeEventFilter(this);
-        }
-
-    protected:
-        bool eventFilter(QObject *o, QEvent *e) override
-        {
-            // A shortcut belongs to its owner, except on the parent window itself.
-            if (o != parentHandle.data() && (e->type() == QEvent::Shortcut || e->type() == QEvent::ShortcutOverride)) {
-                return parentShortcut(o, e);
-            }
-
-            // The user may not close the parent or its tool windows, but the host still may.
-            if (e->type() == QEvent::Close && e->spontaneous() && o->isWidgetType() && ofWindow(o, parentWidget)) {
-                e->ignore();
-                return true;
-            }
-
-            // The widgets too, as a platform may deliver input to them past their window.
-            const bool onParent = o == parentHandle.data() || (o->isWidgetType() && ofWindow(o, parentWidget));
-
-            if (!onParent) {
-                return false;
-            }
-
-            switch (e->type()) {
-                case QEvent::MouseButtonPress:
-                case QEvent::MouseButtonRelease:
-                case QEvent::MouseButtonDblClick:
-                case QEvent::MouseMove:
-                case QEvent::NonClientAreaMouseButtonPress:
-                case QEvent::NonClientAreaMouseButtonRelease:
-                case QEvent::NonClientAreaMouseButtonDblClick:
-                case QEvent::Wheel:
-                case QEvent::KeyPress:
-                case QEvent::KeyRelease:
-                case QEvent::ShortcutOverride:
-                case QEvent::InputMethod:
-                case QEvent::DragEnter:
-                case QEvent::DragMove:
-                case QEvent::Drop:
-                case QEvent::NativeGesture:
-                case QEvent::Gesture:
-                case QEvent::TouchBegin:
-                case QEvent::TouchUpdate:
-                case QEvent::TouchEnd:
-                case QEvent::TouchCancel:
-                case QEvent::TabletPress:
-                case QEvent::TabletRelease:
-                case QEvent::TabletMove:
-                case QEvent::ContextMenu:
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
-
-    private:
-        /// Is E on O a parent shortcut? An accepted ShortcutOverride sends the key on, to the parent window.
-        bool parentShortcut(QObject *o, QEvent *e)
-        {
-            if (parentWidget.isNull()) {
-                return false;
-            }
-
-            // Known limits: a QShortcut on the parent's QWindow still fires, and an action shared with another window is blocked there too.
-            bool owned = ofWindow(o, parentWidget);
-
-            if (QAction *a = qobject_cast<QAction *>(o)) {
-                for (QObject *w : a->associatedObjects()) {
-                    owned = owned || ofWindow(w, parentWidget);
-                }
-            }
-
-            if (owned) {
-                e->accept();
-            }
-
-            return owned;
-        }
-
-        QPointer<QWidget> parentWidget;
-        QPointer<QWindow> parentHandle;
-};
-
 class LoginWindow : public QDialog
 {
     public:
@@ -971,6 +883,8 @@ void keepForeignParent(Session *s)
 void buildPage(Session *s, const QUrl &url)
 {
     const hts_browser_login_id id = s->id;
+    const QPointer<QWindow> handle = s->window->isVisible() ? s->window->windowHandle() : nullptr;
+    const WId native = handle.isNull() ? 0 : handle->winId();
     s->page = new QWebEnginePage(s->profile->web, s->window);
     s->view = new QWebEngineView(s->window);
     s->view->setPage(s->page);
@@ -1069,6 +983,16 @@ void buildPage(Session *s, const QUrl &url)
         s->view->load(url);
     }
 
+    // The first view of a shown window recreates its native window for OpenGL, and Qt 6.4 then drops it from its modal
+    // windows. Showing it again puts it on top of the modal windows opened since.
+    const bool recreated = native != 0
+                           && (handle.isNull() || s->window->windowHandle() != handle || handle->winId() != native);
+
+    if (recreated && s->window->windowModality() == Qt::WindowModal) {
+        s->window->hide();
+        s->window->show();
+    }
+
     keepForeignParent(s);
 }
 
@@ -1083,10 +1007,8 @@ void buildWindow(Session *s, int w, int h)
         win->windowHandle()->setTransientParent(s->foreignParent);
     }
 
-    // setEnabled(false) would also disable the host's own dialogs.
-    if (s->parent != nullptr && s->parent->window()->windowHandle() != nullptr) {
-        new ParentBlocker(s->parent->window(), win);
-    }
+    // setEnabled(false) would also disable a dialog the host opens during the login.
+    blockParent(s, false);
 
     win->setWindowTitle(s->texts.at(HTS_BL_TEXT_TITLE));
     win->resize(w, h);
@@ -1902,5 +1824,10 @@ const hts_browser_login_test_api *qtBrowserLoginTestTable(uint32_t abi)
 
     makePoster();
     return &testTable;
+}
+
+void qtBrowserLoginBlockByFilter(bool on)
+{
+    blockByFilter = on;
 }
 #endif

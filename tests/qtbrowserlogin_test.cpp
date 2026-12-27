@@ -3,6 +3,7 @@
 
 // Drives the Qt WebEngine login backend through the browser-login C API, against a local server.
 
+#include <QAction>
 #include <QApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -35,6 +36,11 @@
 #include <QWheelEvent>
 #include <QWebEngineView>
 #include <QWindow>
+#include <QtTest/QTest>
+#if __has_include(<QtTest/qtestwheel.h>)
+#include <QtTest/qtestwheel.h>
+#define PLATFORM_WHEEL
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +56,11 @@ static const hts_browser_login_api *api = nullptr;
 static const hts_browser_login_test_api *tapi = nullptr;
 static QString base;
 static bool profileWarned = false;
+#ifdef Q_OS_MACOS
+static bool blockByFilter = true;
+#else
+static bool blockByFilter = false;
+#endif
 static QByteArray echoedCookie;
 static int echoes = 0;
 
@@ -422,17 +433,26 @@ class InputCounter : public QObject
 
 static InputCounter *parentInput = nullptr;
 
-/// Sends a key press and a wheel turn to the parent's native window. Returns how many of the two reached it.
+/// Sends a key press and a wheel turn to the parent's native window, as the platform does, since Qt applies
+/// window modality there. Returns how many of the two reached it.
 static int keyAndWheelParent(QWidget *parent)
 {
     const int keys = parentInput->keys;
     const int wheels = parentInput->wheels;
     const QPointF at(10, 10);
-    QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a");
-    QApplication::sendEvent(parent->windowHandle(), &key);
+    QTest::keyClick(parent->windowHandle(), Qt::Key_A);
+#ifdef PLATFORM_WHEEL
+    QTest::wheelEvent(parent->windowHandle(), at, QPoint(0, 120));
+#else
+    // Window modality ignores a wheel sent this way, so only filter runs send it.
     QWheelEvent wheel(at, parent->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
                       Qt::NoScrollPhase, false);
-    QApplication::sendEvent(parent->windowHandle(), &wheel);
+
+    if (blockByFilter || windowOf(parent) == nullptr) {
+        QApplication::sendEvent(parent->windowHandle(), &wheel);
+    }
+
+#endif
     return (parentInput->keys > keys ? 1 : 0) + (parentInput->wheels > wheels ? 1 : 0);
 }
 
@@ -441,6 +461,32 @@ static void testDone(QWidget *parent)
 {
     Host h;
     h.parent = parent;
+    QAction *shortcut = new QAction("shortcut", parent);
+    shortcut->setShortcut(QKeySequence("Ctrl+J"));
+    shortcut->setShortcutContext(Qt::ApplicationShortcut);
+    parent->addAction(shortcut);
+    int fired = 0;
+    QObject::connect(shortcut, &QAction::triggered, shortcut, [&fired]() {
+        fired++;
+    });
+    // Returns how often Ctrl+J fired, or -1 when the parent is not active within MS, as a macOS CI runner may refuse.
+    const auto pressShortcut = [parent, &fired](int ms = 5000) {
+        parent->activateWindow();
+        const bool active = waitFor([parent]() {
+            return QApplication::activeWindow() == parent;
+        }, ms);
+
+        if (!active) {
+            std::fprintf(stderr, "SKIP: the parent is not active, so its shortcut is not tested\n");
+            return -1;
+        }
+
+        const int before = fired;
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_J, Qt::ControlModifier);
+        QApplication::sendEvent(parent, &e);
+        return fired - before;
+    };
+    expect(pressShortcut() != 0, "the parent's shortcut works before the login");
     hts_browser_login_request r = request(&h, "projA", "/login");
     int32_t res = 0;
     traced.events.clear();
@@ -448,16 +494,22 @@ static void testDone(QWidget *parent)
     expect(id != 0 && res == HTS_BL_RESULT_OK, "open() returns an id");
     expect(h.events.isEmpty(), "open() runs no callback");
     QDialog *w = windowOf(parent);
-    expect(w != nullptr && w->isWindow() && w->windowModality() == Qt::NonModal
+    expect(w != nullptr && w->isWindow()
+           && w->windowModality() == (blockByFilter ? Qt::NonModal : Qt::WindowModal)
            && w->windowHandle() != nullptr && w->windowHandle()->transientParent() == parent->windowHandle(),
-           "the window is a top-level window, transient for the native parent, and no sheet");
+           "the window is a top-level window, transient for the native parent, and window-modal except under the filter");
     expect(waitFor([&]() {
         return traced.events.contains(traceOf(HTS_BL_EV_COOKIE, 0, "sid"));
     }), "the login cookie arrives");
     QCoreApplication::processEvents();
     expect(parent->isEnabled() && clickParent(parent) == 0, "the parent takes no click, yet is not disabled");
     expect(keyAndWheelParent(parent) == 0, "the parent takes no key and no wheel");
-    expect(clickParentButton(parent) == 0, "a click sent straight to the parent's button is dropped");
+
+    // Qt applies window modality before the widgets, so a click sent straight to one is for the filter only.
+    if (blockByFilter) {
+        expect(clickParentButton(parent) == 0, "a click sent straight to the parent's button is dropped");
+    }
+
     expect(h.events.value(0) == "open", "on_open comes first, at the first pump");
 
     if (w != nullptr) {
@@ -469,8 +521,12 @@ static void testDone(QWidget *parent)
             return traced.events.contains(traceOf(HTS_BL_EV_NAV_DONE, 200));
         }), "the page loads");
         button(w, "Done")->click();
-        expect(!w->isVisible() && clickParent(parent) == 0 && h.finished == 0,
-               "the parent takes no click between Done and on_finished");
+        expect(!w->isVisible() && h.finished == 0, "Done hides the window at once");
+        // A wait shorter than the settle, so the session cannot end during it.
+        const bool clicked = clickParent(parent) != 0;
+        const int presses = pressShortcut(100);
+        expect(!clicked && presses <= 0 && h.finished == 0,
+               "the parent takes no click and no shortcut between Done and on_finished");
     }
 
     expect(finishedWith(h, HTS_BL_RESULT_DONE_BUTTON), "Done gives DONE_BUTTON, once");
@@ -478,6 +534,8 @@ static void testDone(QWidget *parent)
     expect(clickParent(parent) == 1, "the parent takes a click again at the end");
     expect(keyAndWheelParent(parent) == 2, "the parent takes a key and a wheel again at the end");
     expect(clickParentButton(parent) == 1, "the parent's button takes a click again at the end");
+    expect(pressShortcut() != 0, "the parent's shortcut works again at the end");
+    delete shortcut;
     const QString site = base;
     const qsizetype page = h.events.indexOf("page:" + site);
     const qsizetype ua = h.events.indexOf("info:user-agent");
@@ -616,6 +674,7 @@ static void testWindowClose(QWidget *parent)
             w->close();
         }
 
+        expect(w != nullptr && !w->isVisible() && h.finished == 0, "closing hides the window at once");
         expect(finishedWith(h, HTS_BL_RESULT_DONE_WINDOW), escape ? "Escape gives DONE_WINDOW" : "the close button gives DONE_WINDOW");
         expect(h.cookies.contains("sid"), "closing the window harvests");
     }
@@ -643,6 +702,8 @@ static void testViewSizeAndCloseMode(QWidget *parent)
         api->close(id, mode);
 
         if (mode == HTS_BL_CLOSE_HARVEST) {
+            QCoreApplication::processEvents();
+            expect(w != nullptr && !w->isVisible() && h.finished == 0, "a host harvest hides the window at once");
             expect(finishedWith(h, HTS_BL_RESULT_DONE_HOST) && h.info.value("window-size") == "640x480",
                    "window-size reports the web view's size");
         } else {
@@ -1619,11 +1680,15 @@ static void testImeAndDrop()
     waitFor([&]() {
         return h.events.contains("open");
     });
-    expect(!commitTo(edit), "an input method commit does not reach the parent during the login");
-    expect(moveAndDropOn(target, &pending, target->seen) == 0,
-           "a drag begun before the login neither moves nor drops on the parent during it");
-    expect(dropOn(target) == 0, "no drag nor drop reaches the parent during the login");
-    expect(gestureOn(target) == 0, "no gesture reaches the parent during the login");
+    // Qt drops these at a blocked window before any widget sees them, so only the filter can be checked here.
+    if (blockByFilter) {
+        expect(!commitTo(edit), "an input method commit does not reach the parent during the login");
+        expect(moveAndDropOn(target, &pending, target->seen) == 0,
+               "a drag begun before the login neither moves nor drops on the parent during it");
+        expect(dropOn(target) == 0, "no drag nor drop reaches the parent during the login");
+        expect(gestureOn(target) == 0, "no gesture reaches the parent during the login");
+    }
+
     api->close(h.id, HTS_BL_CLOSE_DISCARD);
     expect(finishedWith(h, HTS_BL_RESULT_DISCARDED), "the input method session ends");
     api->forget("ime", HTS_BL_PROFILE_MEMORY, 0);
@@ -1642,10 +1707,15 @@ static void testParentClose()
     waitFor([&]() {
         return h.events.contains("open");
     });
-    // A close sent to the native window is what the title bar button sends.
-    QCloseEvent userClose;
-    QApplication::sendEvent(top.windowHandle(), &userClose);
-    expect(top.isVisible() && windowOf(&top) != nullptr, "the user cannot close the parent during the login");
+
+    // Qt drops a blocked window's close before the window sees it, so only the filter can be checked here.
+    if (blockByFilter) {
+        // A close sent to the native window is what the title bar button sends.
+        QCloseEvent userClose;
+        QApplication::sendEvent(top.windowHandle(), &userClose);
+        expect(top.isVisible() && windowOf(&top) != nullptr, "the user cannot close the parent during the login");
+    }
+
     expect(top.close() && !top.isVisible(), "the host can close the parent during the login");
     api->close(h.id, HTS_BL_CLOSE_DISCARD);
     expect(waitFor([&]() {
@@ -1847,7 +1917,8 @@ static bool userCloseKept(QWidget *w)
     return w->isVisible();
 }
 
-/// The parent's floating dock and tool windows are blocked with it, but its other windows stay usable.
+/// The parent's floating dock, tool windows and other windows are blocked with it until on_finished. A host dialog
+/// opened during the login stays usable.
 static void testToolWindows()
 {
     QMainWindow main;
@@ -1870,16 +1941,16 @@ static void testToolWindows()
     second->setCentralWidget(inSecond);
     second->resize(100, 40);
     second->show();
-    const QList<QPair<QPushButton *, const char *>> usable = {
-        {inDialog, "a QDialog of the parent takes a click during the login"},
-        {inSecond, "a second QMainWindow takes a click during the login"},
-        {windowButton(&main, Qt::Dialog), "a Qt::Dialog widget takes a click during the login"},
-        {windowButton(&main, Qt::Window), "a Qt::Window widget takes a click during the login"},
-        {looseTool, "a tool window of no parent takes a click during the login"},
+    const QList<QPair<QPushButton *, const char *>> otherWindows = {
+        {inDialog, "a QDialog of the parent takes no click from the login to on_finished"},
+        {inSecond, "a second QMainWindow takes no click from the login to on_finished"},
+        {windowButton(&main, Qt::Dialog), "a Qt::Dialog widget takes no click from the login to on_finished"},
+        {windowButton(&main, Qt::Window), "a Qt::Window widget takes no click from the login to on_finished"},
     };
-    bool before = dock->isWindow() && clickThroughWindow(inDock) && clickThroughWindow(inTool);
+    bool before = dock->isWindow() && clickThroughWindow(inDock) && clickThroughWindow(inTool)
+                  && clickThroughWindow(looseTool);
 
-    for (const auto &u : usable) {
+    for (const auto &u : otherWindows) {
         before = before && clickThroughWindow(u.first);
     }
 
@@ -1893,17 +1964,229 @@ static void testToolWindows()
     });
     expect(!clickThroughWindow(inDock), "the floating dock takes no click during the login");
     expect(!clickThroughWindow(inTool), "the tool window takes no click during the login");
+    expect(clickThroughWindow(looseTool), "a tool window of no parent takes a click during the login");
 
-    for (const auto &u : usable) {
-        expect(clickThroughWindow(u.first), u.second);
+    for (const auto &u : otherWindows) {
+        expect(!clickThroughWindow(u.first), u.second);
     }
 
-    expect(userCloseKept(dock) && userCloseKept(inTool->window()), "the user cannot close the dock or the tool window");
+    // Qt drops a blocked window's close before the window sees it, so only the filter can be checked here.
+    if (blockByFilter) {
+        expect(userCloseKept(dock) && userCloseKept(inTool->window()),
+               "the user cannot close the dock or the tool window");
+    }
+
     expect(inTool->window()->close(), "the host can close the tool window during the login");
-    api->close(h.id, HTS_BL_CLOSE_DISCARD);
-    expect(finishedWith(h, HTS_BL_RESULT_DISCARDED), "the tool window session ends");
+    QDialog *host = new QDialog(&main);
+    QPushButton *inHost = new QPushButton("host", host);
+    inHost->setGeometry(0, 0, 100, 30);
+    host->setWindowModality(Qt::ApplicationModal);
+    host->show();
+    expect(clickThroughWindow(inHost), "an application-modal host dialog opened during the login takes a click");
+    QDialog *w = windowOf(&main);
+    button(w, "Done")->click();
+    expect(!w->isVisible() && clickThroughWindow(inHost) && h.finished == 0,
+           "a host dialog opened during the login takes a click between Done and on_finished");
+    delete host;
+    expect(!clickThroughWindow(inDock) && h.finished == 0,
+           "the floating dock takes no click between Done and on_finished");
+
+    for (const auto &u : otherWindows) {
+        expect(!clickThroughWindow(u.first) && h.finished == 0, u.second);
+    }
+
+    expect(finishedWith(h, HTS_BL_RESULT_DONE_BUTTON), "the tool window session ends");
+    bool after = clickThroughWindow(inDock);
+
+    for (const auto &u : otherWindows) {
+        after = after && clickThroughWindow(u.first);
+    }
+
+    expect(after, "the parent's windows take clicks again at the end");
     delete looseTool->window();
     api->forget("tools", HTS_BL_PROFILE_MEMORY, 0);
+}
+
+/// Window modality blocks the parent's own parent, so it stays blocked until on_finished.
+static void testGrandparent()
+{
+    QWidget grand;
+    grand.resize(200, 100);
+    QPushButton *inGrand = new QPushButton("grand", &grand);
+    inGrand->setGeometry(0, 0, 100, 30);
+    grand.show();
+    QDialog *parent = new QDialog(&grand);
+    parent->resize(200, 100);
+    parent->show();
+    expect(clickThroughWindow(inGrand), "the parent's parent takes a click before the login");
+    Host h;
+    h.parent = parent;
+    hts_browser_login_request r = request(&h, "grand", "/home");
+    api->open(&r, nullptr);
+    expect(waitFor([&]() {
+        return h.events.contains("open");
+    }), "the grandparent login opens");
+    expect(!clickThroughWindow(inGrand), "the parent's parent takes no click during the login");
+    QDialog *w = windowOf(parent);
+    button(w, "Done")->click();
+    expect(!w->isVisible() && !clickThroughWindow(inGrand) && h.finished == 0,
+           "the parent's parent takes no click between Done and on_finished");
+    expect(finishedWith(h, HTS_BL_RESULT_DONE_BUTTON), "the grandparent login ends");
+    expect(clickThroughWindow(inGrand), "the parent's parent takes a click again at the end");
+    api->forget("grand", HTS_BL_PROFILE_MEMORY, 0);
+}
+
+/// Qt stacks window-modal windows, so the newest login blocks an older login and an older modal dialog of its parent.
+static void testModalStacking()
+{
+    QWidget main;
+    main.resize(200, 100);
+    main.show();
+    QDialog *dialog = new QDialog(&main);
+    QPushButton *inDialog = new QPushButton("dialog", dialog);
+    inDialog->setGeometry(0, 0, 100, 30);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->show();
+    expect(clickThroughWindow(inDialog), "the host dialog takes a click before the login");
+    Host a, b;
+    a.parent = &main;
+    b.parent = &main;
+    hts_browser_login_request ra = request(&a, "stack", "/home");
+    api->open(&ra, nullptr);
+    expect(waitFor([&]() {
+        return a.events.contains("open");
+    }), "the first stacked login opens");
+    QPointer<QDialog> first = windowOf(&main);
+    expect(!clickThroughWindow(inDialog), "an application-modal host dialog opened before the login takes no click");
+    hts_browser_login_request rb = request(&b, "stack", "/home");
+    api->open(&rb, nullptr);
+    expect(waitFor([&]() {
+        return b.events.contains("open");
+    }), "the second stacked login opens");
+    expect(!first.isNull() && windowOf(&main) != first && !clickThroughWindow(button(first, "Done")) && a.finished == 0,
+           "a second login on the same parent blocks the first");
+    QDialog *second = windowOf(&main);
+    button(second, "Done")->click();
+    expect(!second->isVisible() && !clickThroughWindow(button(first, "Done")) && !clickThroughWindow(inDialog)
+           && b.finished == 0, "the first login and the host dialog take no click between Done and on_finished");
+    expect(finishedWith(b, HTS_BL_RESULT_DONE_BUTTON), "the second stacked login ends with Done");
+    expect(!first.isNull() && clickThroughWindow(button(first, "Done")), "the first login takes a click again");
+    expect(finishedWith(a, HTS_BL_RESULT_DONE_BUTTON), "the first stacked login ends with Done");
+    expect(clickThroughWindow(inDialog), "the host dialog takes a click again at the end");
+
+    // The older login ends while a newer one is open.
+    Host c, d;
+    c.parent = &main;
+    d.parent = &main;
+    hts_browser_login_request rc = request(&c, "stack", "/home");
+    api->open(&rc, nullptr);
+    expect(waitFor([&]() {
+        return c.events.contains("open");
+    }), "the older login opens");
+    QDialog *older = windowOf(&main);
+    hts_browser_login_request rd = request(&d, "stack", "/home");
+    api->open(&rd, nullptr);
+    expect(waitFor([&]() {
+        return d.events.contains("open");
+    }), "the newer login opens");
+    QDialog *newer = windowOf(&main);
+    button(older, "Done")->click();
+    expect(clickThroughWindow(button(newer, "Go")) && c.finished == 0,
+           "the newer login takes a click while the older one ends");
+    expect(finishedWith(c, HTS_BL_RESULT_DONE_BUTTON), "the older login ends with Done");
+    expect(clickThroughWindow(button(newer, "Done")) && finishedWith(d, HTS_BL_RESULT_DONE_BUTTON),
+           "the newer login ends with Done");
+    api->forget("stack", HTS_BL_PROFILE_MEMORY, 0);
+}
+
+/// A wipe rebuilds an older login's page and must not put it above a newer login of the same parent.
+static void testWipeKeepsStacking()
+{
+    QWidget main, other;
+    main.resize(200, 100);
+    main.show();
+    other.resize(200, 100);
+    other.show();
+    Host a, b, c;
+    a.parent = &main;
+    b.parent = &main;
+    c.parent = &other;
+    hts_browser_login_request ra = request(&a, "stackX", "/home");
+    api->open(&ra, nullptr);
+    hts_browser_login_request rb = request(&b, "stackY", "/home");
+    api->open(&rb, nullptr);
+    hts_browser_login_request rc = request(&c, "stackX", "/home");
+    api->open(&rc, nullptr);
+    expect(waitFor([&]() {
+        return a.events.contains("open") && b.events.contains("open") && c.events.contains("open");
+    }), "the three logins open");
+    const QList<QDialog *> onMain = main.findChildren<QDialog *>("BrowserLoginWindow");
+    QDialog *wa = onMain.value(0);
+    QDialog *wb = onMain.value(1);
+    expect(onMain.size() == 2 && clickThroughWindow(button(wb, "Go")) && !clickThroughWindow(button(wa, "Go")),
+           "the newer login on main blocks the older one");
+    const QPointer<QWebEngineView> oldView = wa->findChild<QWebEngineView *>();
+    button(windowOf(&other), "Clear login")->click();
+    expect(waitFor([&]() {
+        return oldView.isNull() && wa->findChild<QWebEngineView *>() != nullptr;
+    }), "the wipe rebuilds the older login's page");
+    expect(clickThroughWindow(button(wb, "Go")) && !clickThroughWindow(button(wa, "Go")),
+           "the newer login still takes clicks after the wipe, and the older one still takes none");
+
+    for (Host *h : {
+                &a, &b, &c
+            }) {
+        api->close(h->id, HTS_BL_CLOSE_DISCARD);
+    }
+
+    expect(waitFor([&]() {
+        return a.finished > 0 && b.finished > 0 && c.finished > 0;
+    }), "the stacking sessions end");
+    api->forget("stackX", HTS_BL_PROFILE_MEMORY, 0);
+    api->forget("stackY", HTS_BL_PROFILE_MEMORY, 0);
+}
+
+/// A page built after a posted FRESH wipe keeps the parent's native window, so the parent stays blocked.
+static void testParentAfterWipe(QWidget *parent)
+{
+    QTemporaryDir tmp;
+    const QByteArray folder = (tmp.path() + "/parentwipe").toUtf8();
+    QWidget other;
+    other.resize(100, 50);
+    other.show();
+    Host a, b;
+    a.parent = &other;
+    b.parent = parent;
+    QWindow *handle = parent->windowHandle();
+    const WId native = handle->winId();
+    bool builtLater = false;
+    // Host a keeps the folder open, so b's FRESH wipe must wait.
+    hts_browser_login_request rb = request(&b, folder.constData(), "/home", HTS_BL_PROFILE_FRESH);
+    // Inside a callback, so the FRESH wipe is posted and the page is built after show().
+    a.whenOpen = [&](Host *) {
+        api->open(&rb, nullptr);
+        builtLater = windowOf(parent) != nullptr && windowOf(parent)->isVisible()
+                     && windowOf(parent)->findChild<QWebEngineView *>() == nullptr;
+    };
+    hts_browser_login_request ra = request(&a, folder.constData(), "/home", HTS_BL_PROFILE_KEEP);
+    api->open(&ra, nullptr);
+    QDialog *w = nullptr;
+    expect(waitFor([&]() {
+        w = windowOf(parent);
+        return w != nullptr && w->findChild<QWebEngineView *>() != nullptr;
+    }), "the window gets its page after the wipe");
+    expect(builtLater, "the FRESH window is shown before its page");
+    expect(parent->windowHandle() == handle && handle->winId() == native,
+           "the deferred page keeps the parent's native window");
+    expect(w != nullptr && w->windowHandle() != nullptr && w->windowHandle()->transientParent() == parent->windowHandle(),
+           "the window stays transient for the parent after the deferred page");
+    expect(clickParent(parent) == 0, "the parent takes no click after a FRESH-wipe open");
+    api->close(a.id, HTS_BL_CLOSE_DISCARD);
+    api->close(b.id, HTS_BL_CLOSE_DISCARD);
+    expect(waitFor([&]() {
+        return a.finished > 0 && b.finished > 0;
+    }), "both parent-wipe sessions end");
+    api->forget(folder.constData(), HTS_BL_PROFILE_KEEP, 5000);
 }
 
 /// The host deletes the parent inside on_info("renderer-crash"), which must not run inside the page's signal.
@@ -2205,6 +2488,58 @@ static void testQuitTeardown(QApplication &app, QWidget *parent)
     expect(traced.events.contains(traceOf(HTS_BL_EV_PROFILE_DESTROYED, 0, "quit")), "quitting deletes the profiles");
 }
 
+/// quit() closes the windows first, so a shown login window cancels it, but a hidden one during the settle does not.
+static void testAppQuit(QApplication &app, QWidget *parent)
+{
+    Host shown, settling;
+    shown.parent = parent;
+    settling.parent = parent;
+    hts_browser_login_request rs = request(&shown, "appquit", "/home");
+    hts_browser_login_request rt = request(&settling, "appquit", "/home");
+    api->open(&rs, nullptr);
+    expect(waitFor([&]() {
+        return shown.events.contains("open");
+    }), "the quit session opens");
+    bool kept = false;
+    bool hidden = false;
+    QTimer::singleShot(0, &app, []() {
+        QCoreApplication::quit();
+    });
+    // Runs only if the quit was cancelled.
+    QTimer::singleShot(1000, &app, [&]() {
+        kept = true;
+        expect(shown.finished == 1 && shown.result == HTS_BL_RESULT_DONE_WINDOW,
+               "the cancelled quit's close harvests the shown login");
+        api->open(&rt, nullptr);
+        QTimer *poll = new QTimer(&app);
+        QObject::connect(poll, &QTimer::timeout, poll, [&, poll]() {
+            if (settling.events.contains("open")) {
+                poll->deleteLater();
+                QDialog *w = windowOf(parent);
+                button(w, "Done")->click();
+                hidden = !w->isVisible() && settling.finished == 0;
+                QCoreApplication::quit();
+            }
+        });
+        poll->start(50);
+    });
+    QTimer::singleShot(30000, &app, []() {
+        QCoreApplication::exit(3);
+    });
+    const int code = app.exec();
+
+    // Under the filter the login is not modal, so quit() may close the parent before it and go through.
+    if (blockByFilter && !kept) {
+        std::fprintf(stderr, "NOTE: under the filter, quit() went through with the login shown\n");
+        expect(shown.finished == 1, "the quit ends the shown login once");
+        return;
+    }
+
+    expect(kept && shown.finished == 1, "quit() is cancelled while the login window is shown");
+    expect(code == 0 && hidden, "quit() goes through while the login window is hidden for its settle");
+    expect(settling.finished == 1 && settling.result == HTS_BL_RESULT_DONE_BUTTON, "the settling login ends once");
+}
+
 int main(int argc, char **argv)
 {
     qInstallMessageHandler(watchWarnings);
@@ -2258,18 +2593,39 @@ int main(int argc, char **argv)
     // Each mode runs alone in its own process.
     const QByteArray mode = argc > 1 ? QByteArray(argv[1]) : QByteArray();
 
+    // The event filters, which macOS runs in every mode.
+    if (mode == "--filter-block") {
+        qtBrowserLoginBlockByFilter(true);
+        blockByFilter = true;
+        configure();
+        testDone(parent);
+        testShortcuts();
+        testParentClose();
+        testToolWindows();
+        testGrandparent();
+        testImeAndDrop();
+        expect(windowOf(parent) == nullptr, "no login window is left");
+        tapi->configure(nullptr);
+        delete parent;
+        std::printf("%d failure(s)\n", failures);
+        return exitCode();
+    }
+
     if (mode == "--run-exit" || mode == "--quit" || mode == "--quit-in-callback" || mode == "--quit-in-forget"
-            || mode == "--foreign-parent") {
+            || mode == "--quit-while-open" || mode == "--foreign-parent") {
         configure();
 
         if (mode == "--foreign-parent") {
             expect(QGuiApplication::platformName() != "offscreen", "the foreign-parent checks run on a real platform");
             testForeignParent();
             testForeignParentAfterWipe(parent);
+            testParentAfterWipe(parent);
         } else if (mode == "--run-exit") {
             testRunAppExit(parent);
         } else if (mode == "--quit") {
             testQuitTeardown(app, parent);
+        } else if (mode == "--quit-while-open") {
+            testAppQuit(app, parent);
         } else if (mode == "--quit-in-forget") {
             testQuitInForget(parent);
         } else {
@@ -2314,7 +2670,15 @@ int main(int argc, char **argv)
     testPopupIgnoresClose();
     testPopupChain();
     testToolWindows();
+    testGrandparent();
+
+    if (!blockByFilter) {
+        testModalStacking();
+        testWipeKeepsStacking();
+    }
+
     testImeAndDrop();
+    testParentAfterWipe(parent);
     testInfoDeletesParent();
     testForeignParent();
     testForeignParentAfterWipe(parent);
