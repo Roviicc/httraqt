@@ -471,6 +471,16 @@ StoreMap readMap(NSString *folder)
     return m;
 }
 
+/// Appends to TO the uuids of FROM it does not hold yet.
+void addUnique(NSMutableArray<NSUUID *> *to, NSArray<NSUUID *> *from)
+{
+    for (NSUUID *u in from) {
+        if (![to containsObject:u]) {
+            [to addObject:u];
+        }
+    }
+}
+
 /// The stores M names: the current one, then the old ones.
 NSMutableArray<NSUUID *> *storesOf(const StoreMap &m)
 {
@@ -480,12 +490,7 @@ NSMutableArray<NSUUID *> *storesOf(const StoreMap &m)
         [stores addObject:m.current];
     }
 
-    for (NSUUID *u in m.old) {
-        if (![stores containsObject:u]) {
-            [stores addObject:u];
-        }
-    }
-
+    addUnique(stores, m.old);
     return stores;
 }
 
@@ -661,9 +666,23 @@ NSString *folderOf(const char *name)
     return [[support stringByAppendingPathComponent:owner] stringByAppendingPathComponent:@"browser-login"];
 }
 
+const std::string diskPrefix = "disk:";
+
 std::string diskKey(NSString *folder)
 {
-    return std::string("disk:") + utf8(folder);
+    return diskPrefix + utf8(folder);
+}
+
+/// Is KEY a disk key?
+bool isDiskKey(const std::string &key)
+{
+    return key.compare(0, diskPrefix.size(), diskPrefix) == 0;
+}
+
+/// Return the folder of the disk key KEY.
+NSString *folderOfKey(const std::string &key)
+{
+    return str(key.c_str() + diskPrefix.size());
 }
 
 /// NULL and "" name the same default profile.
@@ -674,6 +693,36 @@ std::string keyOf(const char *name, int32_t mode)
     }
 
     return diskKey(folderOf(name));
+}
+
+/// Is KEY the key TOP, or the disk key of a folder below the disk key TOP?
+bool under(const std::string &key, const std::string &top)
+{
+    if (key.compare(0, top.size(), top) != 0) {
+        return false;
+    }
+
+    // The root folder's key already ends in '/'.
+    return key.size() == top.size() || (isDiskKey(top) && (top.back() == '/' || key[top.size()] == '/'));
+}
+
+/// Is a forget() of KEY or of a folder above it running, or a retry of a folder above it?
+bool forgetRunning(const std::string &key)
+{
+    for (const std::string &k : bk().forgetting) {
+        if (under(key, k)) {
+            return true;
+        }
+    }
+
+    for (const std::string &k : bk().retrying) {
+        // KEY's own retry may be stale, so forgetOwed() decides from KEY's map.
+        if (k != key && under(key, k)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void makeStore(Profile *p, hts_browser_login_id traceId)
@@ -1678,6 +1727,69 @@ const char *const englishTexts[] = {
     ""
 };
 
+/// Is no profile saved below FOLDER in use? Adds their stores to STORES and keys to KEYS, and drops their idle cached
+/// profiles when none is in use. A map naming another folder adds nothing, as readMap() does.
+bool nestedIdle(NSString *folder, NSMutableArray<NSUUID *> *stores, std::vector<std::string> &keys)
+{
+    const std::string top = diskKey(folder);
+    std::set<std::string> found;
+
+    // A profile is found by its map, or in memory when its map is gone.
+    for (NSString *rel in [[NSFileManager defaultManager] enumeratorAtPath:folder]) {
+        if ([rel.lastPathComponent isEqualToString:mapFileName] && rel.pathComponents.count > 1) {
+            found.insert(diskKey([folder stringByAppendingPathComponent:rel.stringByDeletingLastPathComponent]));
+        }
+    }
+
+    for (auto &e : bk().profiles) {
+        found.insert(e.first);
+    }
+
+    for (auto &e : bk().evicted) {
+        found.insert(e.first);
+    }
+
+    for (auto &e : bk().sessions) {
+        found.insert(e.second->profile->key);
+    }
+
+    bool allIdle = true;
+
+    for (const std::string &key : found) {
+        if (key == top || !under(key, top)) {
+            continue;
+        }
+
+        auto it = bk().profiles.find(key);
+        NSMutableArray<NSUUID *> *uuids = storesOf(readMap(folderOfKey(key)));
+
+        if (it != bk().profiles.end()) {
+            [uuids addObject:it->second->uuid];
+            allIdle = allIdle && idle(it->second);
+        }
+
+        auto ev = bk().evicted.find(key);
+        addUnique(uuids, ev != bk().evicted.end() ? ev->second : @[]);
+        addUnique(stores, uuids);
+        keys.push_back(key);
+        allIdle = allIdle && sessionsOfKey(key).empty();
+    }
+
+    if (!allIdle) {
+        return false;
+    }
+
+    for (const std::string &key : keys) {
+        auto it = bk().profiles.find(key);
+
+        if (it != bk().profiles.end()) {
+            dropProfile(it->second, noSession);
+        }
+    }
+
+    return true;
+}
+
 /// Is a forget() of FOLDER still owed? Tries it again in the background.
 bool forgetOwed(NSString *folder)
 {
@@ -1687,13 +1799,7 @@ bool forgetOwed(NSString *folder)
         return false;
     }
 
-    NSArray<NSUUID *> *stores = storesOf(m);
     const std::string key = diskKey(folder);
-
-    if (stores.count == 0) {
-        [[NSFileManager defaultManager] removeItemAtPath:folder error:nil];
-        return exists(folder);
-    }
 
     // One retry at a time, and none while a session may use a store WebKit has not written yet.
     if (bk().retrying.count(key) != 0 || !sessionsOfKey(key).empty()) {
@@ -1702,6 +1808,27 @@ bool forgetOwed(NSString *folder)
 
     // The retry is marked first, because a trace callback inside dropProfile() may call open().
     bk().retrying.insert(key);
+    NSMutableArray<NSUUID *> *nested = [NSMutableArray array];
+    std::vector<std::string> nestedKeys;
+
+    if (!nestedIdle(folder, nested, nestedKeys)) {
+        bk().retrying.erase(key);
+        return true;
+    }
+
+    // A later retry, maybe after a restart, must still know the stores of the profiles this one dropped.
+    if (nested.count > 0) {
+        addUnique(m.old, nested);
+        (void) writeMap(folder, m);
+    }
+
+    NSArray<NSUUID *> *stores = storesOf(m);
+
+    if (stores.count == 0) {
+        bk().retrying.erase(key);
+        [[NSFileManager defaultManager] removeItemAtPath:folder error:nil];
+        return exists(folder);
+    }
 
     // WebKit deletes no store a cached profile still holds.
     auto it = bk().profiles.find(key);
@@ -1721,6 +1848,10 @@ bool forgetOwed(NSString *folder)
         if (allGone && now.forget && left.count == 0) {
             [[NSFileManager defaultManager] removeItemAtPath:folder error:nil];
             bk().evicted.erase(key);
+
+            for (const std::string &k : nestedKeys) {
+                bk().evicted.erase(k);
+            }
         }
     });
     return true;
@@ -1772,7 +1903,7 @@ hts_browser_login_id HTS_BL_CALL blOpen(const hts_browser_login_request *request
     const bool disk = request->profile_mode != HTS_BL_PROFILE_MEMORY;
     const std::string key = keyOf(request->profile, request->profile_mode);
 
-    if (b.forgetting.count(key) != 0 || (disk && forgetOwed(folderOf(request->profile)))) {
+    if (forgetRunning(key) || (disk && forgetOwed(folderOf(request->profile)))) {
         res = HTS_BL_RESULT_BUSY;
         return 0;
     }
@@ -1942,7 +2073,7 @@ int32_t HTS_BL_CALL blCookies(const char *profile, int32_t mode, hts_browser_log
     const std::string key = keyOf(profile, mode);
     const bool disk = mode != HTS_BL_PROFILE_MEMORY;
 
-    if (b.forgetting.count(key) != 0 || (disk && forgetOwed(folderOf(profile)))) {
+    if (forgetRunning(key) || (disk && forgetOwed(folderOf(profile)))) {
         return HTS_BL_RESULT_BUSY;
     }
 
@@ -2080,6 +2211,10 @@ int32_t HTS_BL_CALL blForget(const char *profile, int32_t mode, uint32_t waitMs)
     // A cached store goes too, even when the folder's map no longer names it.
     NSUUID *cachedStore = p != nullptr ? p->uuid : nil;
     bool dropped = true;
+    NSMutableArray<NSUUID *> *nested = [NSMutableArray array];
+    std::vector<std::string> nestedKeys;
+    // Sessions open in a subfolder defer this forget(), as a locked folder does.
+    bool idleBelow = true;
 
     // This pool frees the views' autoreleased objects before the removal, because WebKit deletes no store in use.
     @autoreleasepool {
@@ -2114,6 +2249,10 @@ int32_t HTS_BL_CALL blForget(const char *profile, int32_t mode, uint32_t waitMs)
         if (p != nullptr && dropped) {
             dropProfile(p, noSession);
         }
+
+        if (mode != HTS_BL_PROFILE_MEMORY) {
+            idleBelow = nestedIdle(folderOf(profile), nested, nestedKeys);
+        }
     }
 
     int32_t result = HTS_BL_RESULT_OK;
@@ -2122,25 +2261,17 @@ int32_t HTS_BL_CALL blForget(const char *profile, int32_t mode, uint32_t waitMs)
         NSString *folder = folderOf(profile);
         StoreMap m = readMap(folder);
         NSMutableArray<NSUUID *> *stores = storesOf(m);
-
-        if (cachedStore != nil && ![stores containsObject:cachedStore]) {
-            [stores addObject:cachedStore];
-        }
-
         auto ev = b.evicted.find(key);
-
-        for (NSUUID *u in ev != b.evicted.end() ? ev->second : @[]) {
-            if (![stores containsObject:u]) {
-                [stores addObject:u];
-            }
-        }
+        addUnique(stores, cachedStore != nil ? @[cachedStore] : @[]);
+        addUnique(stores, ev != b.evicted.end() ? ev->second : @[]);
+        addUnique(stores, nested);
 
         // A store whose cookies WebKit is still writing is in use.
         pumpUntil(flushBoundMs, ^{
             return bk().flushes == 0;
         });
 
-        if (!dropped || !removeFolder(folder, stores, waitMs)) {
+        if (!dropped || !idleBelow || !removeFolder(folder, stores, waitMs)) {
             // open() and cookies() answer BUSY until a later try deletes it.
             // A later try, maybe after a restart, knows the stores only from the map.
             for (NSUUID *u in stores) {
@@ -2159,6 +2290,10 @@ int32_t HTS_BL_CALL blForget(const char *profile, int32_t mode, uint32_t waitMs)
             result = HTS_BL_RESULT_DEFERRED;
         } else {
             b.evicted.erase(key);
+
+            for (const std::string &k : nestedKeys) {
+                b.evicted.erase(k);
+            }
         }
     }
 
