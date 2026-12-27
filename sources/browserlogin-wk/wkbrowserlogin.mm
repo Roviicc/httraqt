@@ -706,6 +706,48 @@ bool under(const std::string &key, const std::string &top)
     return key.size() == top.size() || (isDiskKey(top) && (top.back() == '/' || key[top.size()] == '/'));
 }
 
+/// Adds the environment variable NAME to PATHS when it holds an absolute path.
+void addEnvPath(NSMutableArray<NSString *> *paths, const char *name)
+{
+    const char *v = getenv(name);
+    NSString *p = v != nullptr ? str(v) : nil;
+
+    if (p.absolutePath) {
+        [paths addObject:p];
+    }
+}
+
+/// Must forget() refuse FOLDER, because it walks and deletes the whole folder?
+/// Returns true for the root, a folder just below it, a home folder or one above it, and a temporary root.
+bool protectedFolder(NSString *folder)
+{
+    if (folder.pathComponents.count < 3) {
+        return true;
+    }
+
+    NSMutableArray<NSString *> *homes = [NSMutableArray arrayWithObject:NSHomeDirectory()];
+    NSMutableArray<NSString *> *temps = [NSMutableArray arrayWithObjects:NSTemporaryDirectory(), @"/tmp", nil];
+    addEnvPath(homes, "HOME");
+    addEnvPath(temps, "TMPDIR");
+    NSString *above = [folder stringByAppendingString:@"/"];
+
+    for (NSString *h in homes) {
+        NSString *r = resolvedPath(h);
+
+        if ([r isEqualToString:folder] || [r hasPrefix:above]) {
+            return true;
+        }
+    }
+
+    for (NSString *t in temps) {
+        if ([resolvedPath(t) isEqualToString:folder]) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /// Is a forget() of KEY or of a folder above it running, or a retry of a folder above it?
 bool forgetRunning(const std::string &key)
 {
@@ -1801,6 +1843,13 @@ bool forgetOwed(NSString *folder)
 
     const std::string key = diskKey(folder);
 
+    // The retry would delete a map that a forget() below may still write.
+    for (const std::string &k : bk().forgetting) {
+        if (under(k, key)) {
+            return true;
+        }
+    }
+
     // One retry at a time, and none while a session may use a store WebKit has not written yet.
     if (bk().retrying.count(key) != 0 || !sessionsOfKey(key).empty()) {
         return true;
@@ -1903,7 +1952,11 @@ hts_browser_login_id HTS_BL_CALL blOpen(const hts_browser_login_request *request
     const bool disk = request->profile_mode != HTS_BL_PROFILE_MEMORY;
     const std::string key = keyOf(request->profile, request->profile_mode);
 
+    // A profile dropped from here on traces inside this call.
+    b.apiDepth++;
+
     if (forgetRunning(key) || (disk && forgetOwed(folderOf(request->profile)))) {
+        b.apiDepth--;
         res = HTS_BL_RESULT_BUSY;
         return 0;
     }
@@ -1916,6 +1969,7 @@ hts_browser_login_id HTS_BL_CALL blOpen(const hts_browser_login_request *request
 
         for (Session *o : sessionsOn(p)) {
             if (o->state != State::Open || b.queuedHarvests.count(o->sid) != 0) {
+                b.apiDepth--;
                 res = HTS_BL_RESULT_BUSY;
                 return 0;
             }
@@ -1923,7 +1977,6 @@ hts_browser_login_id HTS_BL_CALL blOpen(const hts_browser_login_request *request
     }
 
     const hts_browser_login_id sid = b.nextId++;
-    b.apiDepth++;
 
     if (p == nullptr) {
         p = newProfile(key, request->profile, request->profile_mode, sid);
@@ -2073,13 +2126,14 @@ int32_t HTS_BL_CALL blCookies(const char *profile, int32_t mode, hts_browser_log
     const std::string key = keyOf(profile, mode);
     const bool disk = mode != HTS_BL_PROFILE_MEMORY;
 
+    b.apiDepth++;
+
     if (forgetRunning(key) || (disk && forgetOwed(folderOf(profile)))) {
+        b.apiDepth--;
         return HTS_BL_RESULT_BUSY;
     }
 
     Profile *p = findProfile(key);
-
-    b.apiDepth++;
 
     // A store from an earlier run, kept for a later open().
     if (p == nullptr && disk && readMap(folderOf(profile)).current != nil) {
@@ -2202,7 +2256,17 @@ int32_t HTS_BL_CALL blForget(const char *profile, int32_t mode, uint32_t waitMs)
         return HTS_BL_RESULT_UNSUPPORTED;
     }
 
+    if (mode != HTS_BL_PROFILE_MEMORY && protectedFolder(folderOf(profile))) {
+        return HTS_BL_RESULT_BAD_REQUEST;
+    }
+
     const std::string key = keyOf(profile, mode);
+
+    // The retry would delete a deferred map below it.
+    if (forgetRunning(key)) {
+        return HTS_BL_RESULT_BUSY;
+    }
+
     b.apiDepth++;
     b.pumping = true;
     b.forgetting.insert(key);

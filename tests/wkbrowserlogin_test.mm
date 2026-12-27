@@ -644,6 +644,36 @@ void testForgetBlocksNestedOpen()
     }
 }
 
+void testNestedForgetHoldsRetry()
+{
+    NSString *d = homeFolder(@"wk-nested-holds-retry");
+    NSString *sub = [d stringByAppendingPathComponent:@"sub"];
+    NSUUID *u = keepWithCookie(sub, @"nested");
+    StoreMap m;
+    m.current = [NSUUID UUID];
+    m.forget = true;
+    expect(u != nil && writeMap(folderOf(d.UTF8String), m), "mark a forget() of the outer folder as owed");
+    const std::string key = keyOf(d.UTF8String, HTS_BL_PROFILE_KEEP);
+    Run r;
+    Run *rp = &r;
+    __block int32_t res = HTS_BL_RESULT_NONE;
+    __block size_t retries = 0;
+    // forget() pumps while WebKit deletes the nested store, so this open() runs inside it.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        res = openRun(rp, HTS_BL_PROFILE_KEEP, d.UTF8String);
+        retries = bk().retrying.count(key);
+    });
+    expect(api()->forget(sub.UTF8String, HTS_BL_PROFILE_KEEP, 5000) == HTS_BL_RESULT_OK, "forget() of the subfolder");
+    expect(res == HTS_BL_RESULT_BUSY, "control: open() ran inside forget() and found the owed forget()");
+    expect(retries == 0, "an owed forget() above a running forget() starts no retry");
+
+    if (r.sid != 0) {
+        closeRun(&r, HTS_BL_CLOSE_DISCARD);
+    }
+
+    expect(cookiesUntilNotBusy(d) == HTS_BL_RESULT_OK, "the owed forget() is retried later");
+}
+
 void testRetryBlocksNested()
 {
     NSString *d = homeFolder(@"wk-nested-retry");
@@ -654,6 +684,8 @@ void testRetryBlocksNested()
     Run r;
     expect(openRun(&r, HTS_BL_PROFILE_KEEP, sub.UTF8String) == HTS_BL_RESULT_BUSY,
            "open() below a folder whose forget() is retried answers BUSY");
+    expect(api()->forget(sub.UTF8String, HTS_BL_PROFILE_KEEP, 5000) == HTS_BL_RESULT_BUSY,
+           "forget() below a folder whose forget() is retried answers BUSY");
 
     if (r.sid != 0) {
         closeRun(&r, HTS_BL_CLOSE_DISCARD);
@@ -774,6 +806,120 @@ void testOwedRetryWaitsForSession()
     expect([[NSFileManager defaultManager] fileExistsAtPath:mapPath(folder)], "the map stays while the session runs");
     closeRun(&r, HTS_BL_CLOSE_DISCARD);
     expect(api()->forget(d.UTF8String, HTS_BL_PROFILE_KEEP, 5000) == HTS_BL_RESULT_OK, "forget() after the session");
+}
+
+/// Sets the environment variable NAME to VALUE, or unsets it when VALUE is NULL.
+void putEnv(const char *name, const char *value)
+{
+    if (value != nullptr) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+}
+
+void testProtectedForget()
+{
+    // The folder is missing, so a forget() that wrongly runs deletes nothing.
+    const char *f = "/htsbl-wk-test-missing";
+    expect(api()->forget(f, HTS_BL_PROFILE_KEEP, 0) == HTS_BL_RESULT_BAD_REQUEST,
+           "forget() of a folder just below the root answers BAD_REQUEST");
+    expect(api()->forget("/private/htsbl-wk-test-missing", HTS_BL_PROFILE_KEEP, 0) == HTS_BL_RESULT_OK,
+           "control: a folder two levels down is allowed");
+    expect(api()->forget("/", HTS_BL_PROFILE_MEMORY, 0) == HTS_BL_RESULT_OK,
+           "control: a MEMORY profile takes any name");
+
+    // HOME and TMPDIR name scratch folders, so a forget() that wrongly runs deletes only those.
+    // The real home and temporary folders are not tested, because a regression would delete them.
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *above = homeFolder(@"wk-fake-home");
+    NSString *home = [above stringByAppendingPathComponent:@"home"];
+    NSString *tmp = homeFolder(@"wk-fake-tmp");
+    expect([fm createDirectoryAtPath:home withIntermediateDirectories:YES attributes:nil error:nil]
+           && [fm createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:nil],
+           "make the scratch folders");
+    const char *oldHome = getenv("HOME");
+    const char *oldTmp = getenv("TMPDIR");
+    const std::string savedHome = oldHome != nullptr ? oldHome : "";
+    const std::string savedTmp = oldTmp != nullptr ? oldTmp : "";
+    setenv("HOME", home.UTF8String, 1);
+    setenv("TMPDIR", tmp.UTF8String, 1);
+    expect(api()->forget(home.UTF8String, HTS_BL_PROFILE_KEEP, 0) == HTS_BL_RESULT_BAD_REQUEST,
+           "forget() of the home folder answers BAD_REQUEST");
+    expect(api()->forget(above.UTF8String, HTS_BL_PROFILE_KEEP, 0) == HTS_BL_RESULT_BAD_REQUEST,
+           "forget() of a folder above the home folder answers BAD_REQUEST");
+    expect(api()->forget(tmp.UTF8String, HTS_BL_PROFILE_KEEP, 0) == HTS_BL_RESULT_BAD_REQUEST,
+           "forget() of the temporary folder answers BAD_REQUEST");
+    expect(api()->forget([home stringByAppendingPathComponent:@"sub"].UTF8String, HTS_BL_PROFILE_KEEP, 0)
+           == HTS_BL_RESULT_OK,
+           "control: a folder below the home folder is allowed");
+    putEnv("HOME", oldHome != nullptr ? savedHome.c_str() : nullptr);
+    putEnv("TMPDIR", oldTmp != nullptr ? savedTmp.c_str() : nullptr);
+    [fm removeItemAtPath:above error:nil];
+    [fm removeItemAtPath:tmp error:nil];
+}
+
+const char *openOnDestroyedProfile = nullptr;
+int32_t openOnDestroyedResult = HTS_BL_RESULT_NONE;
+
+void HTS_BL_CALL openOnDestroyed(void *ctx, hts_browser_login_id, int32_t event, const char *, int32_t, const char *)
+{
+    if (event == HTS_BL_EV_PROFILE_DESTROYED && openOnDestroyedResult == HTS_BL_RESULT_NONE) {
+        openOnDestroyedResult = openRun(static_cast<Run *>(ctx), HTS_BL_PROFILE_KEEP, openOnDestroyedProfile);
+    }
+}
+
+enum class Lookup { Open, Cookies, OwedOpen, OwedCookies };
+
+/// Does open() of another folder, from the trace of a profile that open() or cookies() drops, answer BUSY?
+void testTraceInLookup(Lookup how)
+{
+    NSString *d = homeFolder(@"wk-trace-lookup");
+    NSString *other = homeFolder(@"wk-trace-other");
+    const char *f = d.UTF8String;
+    expect(openAndDiscard(HTS_BL_PROFILE_KEEP, f) == HTS_BL_RESULT_DISCARDED, "control: open(KEEP) and discard");
+    StoreMap m = readMap(folderOf(f));
+    const bool owed = how == Lookup::OwedOpen || how == Lookup::OwedCookies;
+
+    // A stale map makes the lookup drop the cached profile, and an owed forget() makes the retry drop it.
+    if (owed) {
+        m.forget = true;
+        expect(writeMap(folderOf(f), m), "mark a forget() as owed");
+    } else {
+        expect([[NSFileManager defaultManager] removeItemAtPath:mapPath(folderOf(f)) error:nil], "delete the map");
+    }
+
+    Run inner;
+    Run outer;
+    openOnDestroyedProfile = other.UTF8String;
+    openOnDestroyedResult = HTS_BL_RESULT_NONE;
+    bk().trace = openOnDestroyed;
+    bk().traceCtx = &inner;
+
+    const int32_t want = owed ? HTS_BL_RESULT_BUSY : HTS_BL_RESULT_OK;
+
+    if (how == Lookup::Open || how == Lookup::OwedOpen) {
+        expect(openRun(&outer, HTS_BL_PROFILE_KEEP, f) == want, "open() drops the profile");
+    } else {
+        expect(api()->cookies(f, HTS_BL_PROFILE_KEEP, anyCookie, nullptr) == want, "cookies() drops the profile");
+    }
+
+    bk().trace = nullptr;
+    expect(openOnDestroyedResult != HTS_BL_RESULT_NONE, "control: the drop was traced");
+    expect(openOnDestroyedResult == HTS_BL_RESULT_BUSY, "open() from a trace inside open() or cookies() answers BUSY");
+
+    if (outer.sid != 0) {
+        closeRun(&outer, HTS_BL_CLOSE_DISCARD);
+    }
+
+    // Only a regression opens the other folder.
+    if (inner.sid != 0) {
+        closeRun(&inner, HTS_BL_CLOSE_DISCARD);
+        expect(api()->forget(other.UTF8String, HTS_BL_PROFILE_KEEP, 5000) == HTS_BL_RESULT_OK, "forget() the other folder");
+    }
+
+    expect(cookiesUntilNotBusy(d) == HTS_BL_RESULT_OK, "control: no forget() is owed any more");
+    expect(api()->forget(f, HTS_BL_PROFILE_KEEP, 5000) == HTS_BL_RESULT_OK, "forget() the folder");
 }
 
 void testForgetOwedBusy()
@@ -1037,6 +1183,9 @@ int main(int argc, char **argv)
             testForgetBlocksNestedOpen();
         }
         @autoreleasepool {
+            testNestedForgetHoldsRetry();
+        }
+        @autoreleasepool {
             testForgetEvictedOpen();
         }
         @autoreleasepool {
@@ -1050,6 +1199,21 @@ int main(int argc, char **argv)
         }
         @autoreleasepool {
             testForgetOwedBusy();
+        }
+        @autoreleasepool {
+            testProtectedForget();
+        }
+        @autoreleasepool {
+            testTraceInLookup(Lookup::Open);
+        }
+        @autoreleasepool {
+            testTraceInLookup(Lookup::Cookies);
+        }
+        @autoreleasepool {
+            testTraceInLookup(Lookup::OwedOpen);
+        }
+        @autoreleasepool {
+            testTraceInLookup(Lookup::OwedCookies);
         }
         @autoreleasepool {
             testFolderKey();
