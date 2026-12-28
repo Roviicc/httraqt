@@ -90,6 +90,15 @@ IF(HTTRAQT_LOGIN_BROWSER_BUILT)
     ADD_DEFINITIONS(-DHTTRAQT_LOGIN_BROWSER_BUILT)
 ENDIF()
 
+# The icons have their own licence, so a packager may delete them. A build without them shows words instead.
+SET(HTTRAQT_ICON_FILE ${CMAKE_SOURCE_DIR}/sources/icons/central/icondata.inc)
+IF(EXISTS ${HTTRAQT_ICON_FILE})
+    SET_SOURCE_FILES_PROPERTIES(${CMAKE_SOURCE_DIR}/sources/main/icons.cpp PROPERTIES COMPILE_DEFINITIONS "HTTRAQT_ICON_DATA=\"${HTTRAQT_ICON_FILE}\"")
+    MESSAGE(STATUS "Icons: on")
+ELSE()
+    MESSAGE(STATUS "Icons: off, ${HTTRAQT_ICON_FILE} not found")
+ENDIF()
+
 SET( HTTRACK_INCLUDES_DIR "" )
 
 INCLUDE_DIRECTORIES(${Qt6Widgets_INCLUDE_DIRS})
@@ -108,7 +117,8 @@ SET(OPT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/sources/options)
 SET(CORE_HEADERS ${MAIN_HEADERS} ${OPT_HEADERS})
 # Remove each header that HTTRAQT_OBJECTS below gets as MOC.
 LIST(REMOVE_ITEM CORE_HEADERS ${OPT_DIR}/includes/AcceptDialog.h ${MAIN_DIR}/includes/TransferDialog.h
-    ${MAIN_DIR}/includes/LogDialog.h ${MAIN_DIR}/includes/LinkDialog.h)
+    ${MAIN_DIR}/includes/LogDialog.h ${MAIN_DIR}/includes/LinkDialog.h ${MAIN_DIR}/includes/LogView.h
+    ${MAIN_DIR}/includes/appstyle.h ${MAIN_DIR}/includes/uikit.h)
 QT6_WRAP_CPP(APP_HEADERS_MOC ${CORE_HEADERS})
 QT6_WRAP_UI(APP_FORMS_HEADERS ${MAIN_FORMS} ${OPT_FORMS})
 QT6_ADD_RESOURCES(APP_RESOURCES_RCC ${APP_RESOURCES})
@@ -180,6 +190,9 @@ FOREACH(src
 )
     HTTRAQT_OBJECTS(obj_${src} SOURCES ${MAIN_DIR}/${src}.cpp LIBS Qt6::Widgets Httrack::httrack)
 ENDFOREACH()
+# The look that every window shares.
+HTTRAQT_OBJECTS(obj_design SOURCES ${MAIN_DIR}/LogView.cpp ${MAIN_DIR}/appstyle.cpp ${MAIN_DIR}/icons.cpp ${MAIN_DIR}/theme.cpp ${MAIN_DIR}/uikit.cpp
+    MOC ${MAIN_DIR}/includes/LogView.h ${MAIN_DIR}/includes/appstyle.h ${MAIN_DIR}/includes/uikit.h LIBS Qt6::Widgets)
 FOREACH(src
     LinkDialog
     LogDialog
@@ -373,13 +386,13 @@ ENDIF()
 
 HTTRAQT_ADD_TEST(limitfield FORMS LIBS obj_limitfield Qt6::Widgets Httrack::httrack ENV QT_QPA_PLATFORM=offscreen)
 HTTRAQT_ADD_TEST(acceptrows LIBS obj_acceptrows Qt6::Core Httrack::httrack)
-HTTRAQT_ADD_TEST(acceptdialog FORMS LIBS obj_AcceptDialog obj_fitscreen obj_acceptrows obj_translator Qt6::Widgets Httrack::httrack
+HTTRAQT_ADD_TEST(acceptdialog FORMS LIBS obj_AcceptDialog obj_design obj_usersettings obj_fitscreen obj_acceptrows obj_translator Qt6::Widgets Httrack::httrack
     ENV QT_QPA_PLATFORM=offscreen)
 HTTRAQT_ADD_TEST(transferrow FORMS LIBS obj_transferrow obj_translator Qt6::Widgets Httrack::httrack)
-HTTRAQT_ADD_TEST(transferdialog FORMS LIBS obj_TransferDialog obj_transferrow obj_translator Qt6::Widgets Httrack::httrack
+HTTRAQT_ADD_TEST(transferdialog FORMS LIBS obj_TransferDialog obj_design obj_usersettings obj_transferrow obj_translator Qt6::Widgets Httrack::httrack
     ENV QT_QPA_PLATFORM=offscreen)
-HTTRAQT_ADD_TEST(logdialog FORMS LIBS obj_LogDialog obj_translator Qt6::Widgets Httrack::httrack ENV QT_QPA_PLATFORM=offscreen)
-HTTRAQT_ADD_TEST(linkdialog FORMS LIBS obj_LinkDialog obj_translator obj_fitscreen Qt6::Widgets Httrack::httrack
+HTTRAQT_ADD_TEST(logdialog FORMS LIBS obj_LogDialog obj_design obj_usersettings obj_translator Qt6::Widgets Httrack::httrack ENV QT_QPA_PLATFORM=offscreen)
+HTTRAQT_ADD_TEST(linkdialog FORMS LIBS obj_LinkDialog obj_design obj_usersettings obj_translator obj_fitscreen Qt6::Widgets Httrack::httrack
     ENV QT_QPA_PLATFORM=offscreen)
 HTTRAQT_ADD_TEST(stoprequest LIBS obj_stoprequest Httrack::httrack)
 HTTRAQT_ADD_TEST(enginepause LIBS obj_enginepause Qt6::Core)
@@ -468,6 +481,7 @@ FOREACH(t
     logoptions
     mainwindow
     menus
+    mirrorspage
     optfiles
     pageaccessors
     pausewizard
@@ -483,7 +497,6 @@ FOREACH(t
     stopagain
     stopearly
     transfersmenu
-    treepane
     typecheck
     uitranslate
     urlbox_plaintext
@@ -505,14 +518,14 @@ FOREACH(m escape tray)
     HTTRAQT_ADD_TEST(closewindow_${m} EXE closewindow ARGS ${m} HOME closewindow_${m}
         ENV QT_QPA_PLATFORM=offscreen ${TEST_C_LOCALE} PROPERTIES TIMEOUT 120)
 ENDFOREACH()
-TARGET_LINK_LIBRARIES(treepane_test Qt6::Test) # real key presses
+TARGET_LINK_LIBRARIES(mirrorspage_test Qt6::Test) # real key presses
 TARGET_LINK_LIBRARIES(urlbox_plaintext_test Qt6::Test)
 IF(WIN32)
     TARGET_LINK_LIBRARIES(winsock_test ws2_32) # the test checks Winsock is not started before the mirror
 ENDIF()
 HTTRAQT_ADD_TEST(langfallback_empty EXE langfallback ARGS empty HOME langfallback_empty
     ENV QT_QPA_PLATFORM=offscreen PROPERTIES TIMEOUT 120)
-# Scale 2, so the test sees whether the @2x banner loads.
+# Scale 2, as on a high-density screen.
 HTTRAQT_ADD_TEST(mainwindow_start EXE mainwindow ARGS start HOME mainwindow_start
     ENV QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 PROPERTIES TIMEOUT 120)
 

@@ -24,10 +24,10 @@
 #include <QMutexLocker>
 #include <QMenu>
 #include <QDir>
-#include <QItemSelectionModel>
 #include <QFileDialog>
 #include <QIcon>
-#include <QTreeView>
+#include <QStackedWidget>
+#include <QTableWidget>
 // #include <QSound>
 
 
@@ -45,6 +45,7 @@
 #include <QChar>
 #include <QCoreApplication>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QEvent>
@@ -59,9 +60,10 @@
 #include <QPair>
 #include <QPoint>
 #include <QProcess>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSize>
-#include <QStatusBar>
 #include <QMimeData>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,7 +95,9 @@
 #include "includes/AboutDialog.h"
 #include "includes/NewProjTab.h"
 #include "includes/OptionsTab.h"
-#include "includes/StartTab.h"
+#include "includes/MirrorsPage.h"
+#include "includes/Sidebar.h"
+#include "includes/uikit.h"
 #include "includes/ConfirmTab.h"
 #include "includes/ProgressTab.h"
 #include "includes/TransferDialog.h"
@@ -101,6 +105,7 @@
 #include "includes/stoprequest.h"
 #include "includes/addurls.h"
 #include "includes/mirrorend.h"
+#include "includes/progresstext.h"
 #include "includes/keepawake.h"
 #include "includes/resourcedirs.h"
 #include "includes/LogDialog.h"
@@ -120,26 +125,6 @@ class ProgressTab;
 HTTraQt* mainWidget;
 
 using namespace std;
-
-
-QVariant DirModel::headerData ( int section, Qt::Orientation orientation, int role ) const
-{
-    if (orientation == Qt::Horizontal) {
-        if (role != Qt::DisplayRole) {
-            return QVariant();
-        }
-
-        switch (section) {
-            case 0:
-                return mainWidget->currentWorkDir;
-
-            default:
-                return QVariant();
-        }
-    }
-
-    return QVariant();
-}
 
 
 void HTTraQt::launch()
@@ -195,12 +180,6 @@ void HTTraQt::launch()
 }
 
 
-void HTTraQt::refreshDirModel()
-{
-    dModel.setRootPath(currentWorkDir);
-}
-
-
 // Enables @p menu's title when at least one of its items is enabled.
 static void enableByItems(QMenu *menu)
 {
@@ -214,10 +193,10 @@ static void enableByItems(QMenu *menu)
 }
 
 
-StartTab *HTTraQt::startTab() const
+MirrorsPage *HTTraQt::mirrorsPage() const
 {
-    Q_ASSERT(qobject_cast<StartTab *>(widgets[StartPage]));
-    return static_cast<StartTab *>(widgets[StartPage]);
+    Q_ASSERT(qobject_cast<MirrorsPage *>(widgets[ListPage]));
+    return static_cast<MirrorsPage *>(widgets[ListPage]);
 }
 
 NewProjTab *HTTraQt::newProjTab() const
@@ -250,6 +229,108 @@ FinalTab *HTTraQt::finalTab() const
     return static_cast<FinalTab *>(widgets[FinalPage]);
 }
 
+void HTTraQt::buildWindow()
+{
+    QVBoxLayout *window = new QVBoxLayout(centralwidget);
+    window->setContentsMargins(0, 0, 0, 0);
+    Card *back = new Card(centralwidget, 0, Theme::Canvas, Theme::Canvas);
+    window->addWidget(back);
+    QGridLayout *all = new QGridLayout(back);
+    all->setContentsMargins(0, 0, 8, 8);
+    all->setSpacing(0);
+    sidebar = new Sidebar(back);
+    all->addWidget(sidebar, 0, 0);
+    // The content sits on a sheet with round corners, and a small window still shows a usable part of it.
+    Card *sheet = new Card(back, 12, Theme::Surface, Theme::Line);
+    all->addWidget(sheet, 0, 1);
+    all->setColumnStretch(1, 1);
+    all->setColumnMinimumWidth(1, 540);
+    all->setRowMinimumHeight(0, 420);
+    QVBoxLayout *inside = new QVBoxLayout(sheet);
+    inside->setContentsMargins(1, 1, 1, 6);
+    pageStack = new QStackedWidget(sheet);
+    inside->addWidget(pageStack);
+
+    widgets[ListPage] = new MirrorsPage(this);
+    // The three parts of the form: the project, the addresses with the options, and the start time. The second holds the others.
+    widgets[NewProjPage] = new NewProjTab(this);
+    widgets[ConfirmPage] = new ConfirmTab(this);
+    widgets[OptionsPage] = new OptionsTab(this);
+    buttonsWidget = new buttonPanel(this);
+    widgets[ProgressPage] = new ProgressTab(this);
+    widgets[FinalPage] = new FinalTab(this);
+
+    for (int page : {ListPage, ProgressPage, FinalPage}) {
+        pageStack->addWidget(widgets[page]);
+    }
+
+    // The menu bar stays free, because its Preferences menu loads and saves the options of the form.
+    formOverlay = new Overlay(centralwidget, 680);
+    formOverlay->setObjectName("formOverlay");
+    QHBoxLayout *head = new QHBoxLayout;
+    head->setContentsMargins(24, 20, 20, 12);
+    formTitle = makeLabel(formOverlay->cardWidget(), Theme::Heading);
+    formClose = makeButton(formOverlay->cardWidget(), ButtonKind::IconOnly, "close");
+    formClose->setObjectName("formClose");
+    head->addWidget(formTitle, 1);
+    head->addWidget(formClose);
+    formOverlay->column()->addLayout(head);
+    pagesScroll = new QScrollArea(formOverlay->cardWidget());
+    pagesScroll->setObjectName("formScroll");
+    pagesScroll->setFrameShape(QFrame::NoFrame);
+    pagesScroll->setWidgetResizable(true);
+    pagesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    pagesScroll->setFocusPolicy(Qt::NoFocus);
+    pagesScroll->setWidget(optionsTab());
+    optionsTab()->setAutoFillBackground(false);
+    pagesScroll->viewport()->setAutoFillBackground(false);
+    formOverlay->column()->addWidget(pagesScroll, 1);
+    formOverlay->column()->addWidget(buttonsWidget);
+    formOverlay->setScroll(pagesScroll);
+
+    connect(formClose, &QPushButton::clicked, buttonsWidget, &buttonPanel::onStop);
+    connect(formOverlay, &Overlay::escapePressed, buttonsWidget, &buttonPanel::onStop);
+    connect(newProjTab(), &NewProjTab::projectEdited, this, &HTTraQt::unsettleProject);
+    connect(newProjTab(), &NewProjTab::savedProjectNamed, this, [this] {
+        if (currentTab == NewProjPage) {
+            settleProject();
+        }
+    });
+    connect(optionsTab(), &OptionsTab::edited, buttonsWidget, &buttonPanel::updateFooter);
+    connect(confirmTab(), &ConfirmTab::scheduleChanged, buttonsWidget, &buttonPanel::updateFooter);
+
+    MirrorsPage *list = mirrorsPage();
+    connect(list, &MirrorsPage::newRequested, this, &HTTraQt::newProject);
+    connect(list, &MirrorsPage::openRequested, this, &HTTraQt::openProject);
+    connect(list, &MirrorsPage::retryRequested, this, &HTTraQt::refreshMirrors);
+    connect(list, &MirrorsPage::pathRequested, this, &HTTraQt::chooseBaseFolder);
+    connect(list, &MirrorsPage::actionRequested, this, &HTTraQt::mirrorAction);
+    connect(list, &MirrorsPage::filterChanged, this, &HTTraQt::updateSidebar);
+    connect(sidebar, &Sidebar::filterRequested, this, [this](const MirrorFilter & filter) {
+        // "Running" leads to the page of the mirror that runs, and from there back to the list.
+        if (filter.kind == MirrorFilter::Running && showsList()) {
+            showRunning();
+            return;
+        }
+
+        showList();
+        mirrorsPage()->setFilter(filter);
+        updateSidebar();
+    });
+    connect(sidebar, &Sidebar::searchRequested, this, [this] {
+        showList();
+        mirrorsPage()->startSearch();
+    });
+    connect(sidebar, &Sidebar::preferencesRequested, this, &HTTraQt::showPreferences);
+    connect(sidebar, &Sidebar::helpRequested, this, &HTTraQt::contens);
+    connect(pauseOptAct, &QAction::toggled, this, [this] {
+        if (currentTab == ProgressPage) {
+            refreshMirrors();
+        }
+    });
+}
+
+
 HTTraQt::HTTraQt(QWidget* parent, Qt::WindowFlags flags)
     : QMainWindow(parent, flags), reloginQueue([this](bool paused) {
     if (global_opt != nullptr) {
@@ -257,6 +338,7 @@ HTTraQt::HTTraQt(QWidget* parent, Qt::WindowFlags flags)
     }
 }), loginHost(new BrowserLoginHost(this))
 {
+    Theme::install();
     setupUi(this);
     setAcceptDrops(true); // Qt 6.4's QMainWindow refuses drops by default
 
@@ -272,7 +354,6 @@ HTTraQt::HTTraQt(QWidget* parent, Qt::WindowFlags flags)
     readGUISettings();
 
     // QIcon picks the @2x file on a HiDPI screen, QPixmap does not.
-    mainpix = QPixmap(QIcon(":/icons/httrack-banner.png").pixmap(QSize(280, 70), qApp->devicePixelRatio()));
 
     // The 16 to 24 px files are hinted by hand, so each size gets its own file.
     QIcon icon;
@@ -293,66 +374,19 @@ HTTraQt::HTTraQt(QWidget* parent, Qt::WindowFlags flags)
 
     currentTab = 0;
 
-    buttonsWidget = new buttonPanel(this);
-    gridLayoutB->addWidget(buttonsWidget);
-
-    widgets[StartPage] = new StartTab(this);
-    gridLayoutM->addWidget(widgets[StartPage]);
-
-    widgets[NewProjPage] = new NewProjTab(this);
-    gridLayoutM->addWidget(widgets[NewProjPage]);
-
-    widgets[OptionsPage] = new OptionsTab(this);
-    gridLayoutM->addWidget(widgets[OptionsPage]);
-
-    widgets[ConfirmPage] = new ConfirmTab(this);
-    gridLayoutM->addWidget(widgets[ConfirmPage]);
-
-    widgets[ProgressPage] = new ProgressTab(this);
-    gridLayoutM->addWidget(widgets[ProgressPage]);
-
-    widgets[FinalPage] = new FinalTab(this);
-    gridLayoutM->addWidget(widgets[FinalPage]);
-
-    // The cap keeps the splitter from giving the buttons spare room, but must not cut a large font.
-    groupButtons->setMaximumHeight(qMax(groupButtons->maximumHeight(), groupButtons->sizeHint().height()));
-    pagesScroll = wrapInScrollArea(groupMain);
-    // Width the window gains or frees goes to the page, so the project tree keeps its width.
-    splitter_2->setStretchFactor(0, 0);
-    splitter_2->setStretchFactor(1, 1);
+    buildWindow();
 
     timerProgressUpdate = new QTimer(this);
     timerDirRefresh =  new QTimer(this);
 
     connect(timerProgressUpdate, &QTimer::timeout, progressTab(), &ProgressTab::update);
-    connect(timerDirRefresh, &QTimer::timeout, this, &HTTraQt::refreshDirModel);
+    connect(timerDirRefresh, &QTimer::timeout, this, &HTTraQt::refreshMirrors);
 
     // A log-off or shutdown stops the mirror, so that the engine marks it as interrupted.
     connect(qApp, &QGuiApplication::commitDataRequest, this, &HTTraQt::sessionEnding);
 
     termine = false;
     soft_term_requested = false;
-
-    dModel.setReadOnly(true);
-
-    dirView->setModel(&dModel);
-
-    setCentralWidget(centralwidget);
-
-    dirView->setColumnHidden(1, true);
-    dirView->setColumnHidden(2, true);
-    dirView->setColumnHidden(3, true);
-    dirView->setAnimated(false);
-    dirView->setIndentation(20);
-    dirView->setSortingEnabled(true);
-    connect(dirView, &QTreeView::doubleClicked, this, &HTTraQt::openTreeItem);
-    connect(dirView->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
-        if (current.isValid()) {
-            statusBar()->showMessage(QDir::toNativeSeparators(dModel.filePath(current)));
-        } else {
-            statusBar()->clearMessage();
-        }
-    });
 
     // The default Accept-Language follows the UI language, so pick it before loading the options.
     const bool langLoaded = getLangTable();
@@ -373,8 +407,6 @@ HTTraQt::HTTraQt(QWidget* parent, Qt::WindowFlags flags)
 
         enableByItems(menu);
     }
-
-    createStatusBar();
 
     createTrayIcon();
 
@@ -461,7 +493,7 @@ void HTTraQt::threadFinished(void)
     }
 
     notifyMirrorEnd();
-    buttonsWidget->onNext(); // to log page
+    activatePage(FinalPage);
     onEndMirror();
 
     timerProgressUpdate->stop();
@@ -489,14 +521,18 @@ void HTTraQt::threadFinished(void)
 
 void HTTraQt::switchPane()
 {
-    QWidget *focused = focusWidget();
-
-    if (focused != dirView) {
-        dirView->setFocus(Qt::ShortcutFocusReason);
+    if (formOverlay->isVisible()) { // the form keeps the focus until it closes
         return;
     }
 
-    QWidget *page = widgets[currentTab];
+    QWidget *focused = focusWidget();
+
+    if (focused == nullptr || !sidebar->isAncestorOf(focused)) {
+        sidebar->focusCurrent();
+        return;
+    }
+
+    QWidget *page = pageStack->currentWidget();
 
     for (QWidget *w = page->nextInFocusChain(); w != page; w = w->nextInFocusChain()) {
         if (page->isAncestorOf(w) && w->isVisible() && w->isEnabled() && (w->focusPolicy() & Qt::TabFocus)) {
@@ -504,38 +540,126 @@ void HTTraQt::switchPane()
             return;
         }
     }
-
-    buttonsWidget->nextButton->setFocus(Qt::ShortcutFocusReason);
 }
 
 
-// true if new project
-bool HTTraQt::rebuildWorkDirView()
+bool HTTraQt::prepareBaseFolder()
 {
-    bool newProj = false;
-
-    if (currentWorkDir.length() == 0) {
+    if (currentWorkDir.isEmpty()) {
         readSettings(true);
     }
 
-    QDir wDir(currentWorkDir);
-
-    if (wDir.exists() == false) {
-        wDir.mkpath(currentWorkDir);
-        newProj = true;
+    // A missing parent means an unplugged drive, and a new folder there would hide that.
+    if (!QFileInfo::exists(currentWorkDir) && QFileInfo(QFileInfo(currentWorkDir).absolutePath()).isDir()) {
+        QDir().mkdir(currentWorkDir);
     }
 
-    dirView->reset();
-    statusBar()->clearMessage();
-    dirView->setRootIndex(dModel.index(currentWorkDir));
-    dModel.setRootPath(currentWorkDir);
+    refreshMirrors();
+    return !checkContinue(false);
+}
 
-    // something in hts-cache?
-    if (checkContinue(false) == false) {
-        newProj = true;
+
+QString HTTraQt::currentAddress() const
+{
+    for (const QString &line : prOptions.value("CurrentUrl").toString().split('\n')) {
+        if (!line.trimmed().isEmpty()) {
+            return line.trimmed();
+        }
     }
 
-    return newProj;
+    return QDir::toNativeSeparators(prOptions.value("CurrentURLList").toString());
+}
+
+
+std::optional<MirrorInfo> HTTraQt::runningMirror() const
+{
+    if (currentTab != ProgressPage) {
+        return std::nullopt;
+    }
+
+    MirrorInfo m;
+    m.name = currentProject;
+    m.dir = currentProjectDir();
+    m.url = currentAddress();
+    m.category = prOptions.value("Category").toString();
+    m.state = SInfo.stat_nsocket == -1 ? MirrorInfo::Scheduled : pauseHeld ? MirrorInfo::Paused : MirrorInfo::Running;
+    return m;
+}
+
+
+void HTTraQt::refreshMirrors()
+{
+    mirrorsPage()->reload(currentWorkDir, runningMirror());
+    updateSidebar();
+}
+
+
+void HTTraQt::updateSidebar()
+{
+    // One mirror's page is part of a list, so its list stays marked.
+    const MirrorFilter filter = currentTab == ProgressPage && !listShown ? MirrorFilter{MirrorFilter::Running, QString()}
+                                : currentTab == FinalPage ? MirrorFilter() : mirrorsPage()->filter();
+    sidebar->setMirrors(currentWorkDir, mirrorsPage()->mirrors(), filter);
+}
+
+
+void HTTraQt::chooseBaseFolder()
+{
+    const QString dir = QFileDialog::getExistingDirectory(this, translate(_SELECTPATH), QDir::homePath());
+
+    if (dir.isEmpty()) {
+        return;
+    }
+
+    currentWorkDir = dir;
+    userSettings().setValue("WorkDir", dir);
+    refreshMirrors();
+}
+
+
+void HTTraQt::showList()
+{
+    if (currentTab == ProgressPage) {
+        listShown = true;
+        refreshMirrors();
+        showView();
+    } else if (currentTab == FinalPage) {
+        restartWizard();
+    }
+}
+
+
+void HTTraQt::showRunning()
+{
+    listShown = false;
+    updateSidebar();
+    showView();
+}
+
+
+void HTTraQt::showView()
+{
+    const bool form = currentTab >= NewProjPage && currentTab <= ConfirmPage;
+    QWidget *page = currentTab == FinalPage ? widgets[FinalPage] : currentTab == ProgressPage && !listShown ? widgets[ProgressPage] : widgets[ListPage];
+    const bool changed = pageStack->currentWidget() != page;
+
+    if (changed) {
+        pageStack->setCurrentWidget(page);
+    }
+
+    if (form && !formOverlay->isVisibleTo(this)) {
+        pagesScroll->verticalScrollBar()->setValue(0);
+        formOverlay->show();
+        optionsTab()->textEdit->setFocus();
+    } else if (!form) {
+        formOverlay->hide();
+
+        if (changed && page == widgets[ListPage]) {
+            mirrorsPage()->table->setFocus();
+        }
+    }
+
+    buttonsWidget->onButtons(currentTab);
 }
 
 
@@ -706,6 +830,15 @@ void HTTraQt::createTrayIcon()
     trayIconMenu = new QMenu(this);
     trayIconMenu->setObjectName("trayIconMenu");
 
+    // What runs, so that the menu alone answers how far it is.
+    QAction *trayStatus = trayIconMenu->addAction(QString());
+    trayStatus->setObjectName("trayStatus");
+    trayStatus->setEnabled(false);
+    trayStatus->setVisible(false);
+    connect(trayIconMenu, &QMenu::aboutToShow, trayStatus, [this, trayStatus] {
+        trayStatus->setVisible(currentTab == ProgressPage);
+        trayStatus->setText(QString(currentProject).replace("&", "&&") + ": " + QString(translate(_UI_OF)).arg(SInfo.lien_n).arg(qMax(0, SInfo.lien_tot - 1)));
+    });
     trayIconMenu->addAction(restAct);
     trayIconMenu->addSeparator();
 
@@ -824,8 +957,7 @@ void HTTraQt::onStopAll()
 
 void HTTraQt::addDroppedUrls(const QStringList &urls)
 {
-    if (MessageBox::exec(this, translate(_QUEST), translate(_ADDURLQ) + urls.join("\n"),
-                         QMessageBox::Question) != QMessageBox::Yes) {
+    if (!MessageBox::ask(this, translate(_QUEST), translate(_ADDURLQ) + urls.join("\n"), translate(_UI_ADD), translate(_CANCEL))) {
         return;
     }
 
@@ -903,20 +1035,6 @@ void HTTraQt::stepByStep()
 }
 
 
-void HTTraQt::createStatusBar()
-{
-    QStatusBar *bar = statusBar();
-
-    // WinHTTrack says "Ready" whenever the status bar has nothing else to show.
-    connect(bar, &QStatusBar::messageChanged, bar, [bar](const QString &text) {
-        if (text.isEmpty()) {
-            bar->showMessage(translate(_READY));
-        }
-    });
-    bar->showMessage(translate(_READY));
-}
-
-
 void HTTraQt::onQuit()
 {
     quit();
@@ -931,36 +1049,33 @@ void HTTraQt::activatePage(int pageNum)
     }
 
     switch (pageNum) {
-        case 0: // start tab
-            enterStartPage();
+        case ListPage:
+        case FinalPage:
             break;
 
-        case 1: // new project tab or select project
+        case NewProjPage:
             enterProjectPage();
             break;
 
-        case 2: // options tab
+        case OptionsPage:
             if (!enterOptionsPage()) {
                 return;
             }
 
             break;
 
-        case 3: // confirm tab with delay time
+        case ConfirmPage:
             if (!enterConfirmPage()) {
                 return;
             }
 
             break;
 
-        case 4: // progress tab
+        case ProgressPage:
             if (!enterProgressPage()) {
                 return;
             }
 
-            break;
-
-        case 5: // log tab
             break;
 
         default:
@@ -983,39 +1098,15 @@ void HTTraQt::activatePage(int pageNum)
             progressTab()->progressSheet->setRowHidden(i, true);
         }
 
+        listShown = false;
         launch();
     }
 
-    for (int i = 0; i <= 5; i++) {
-        if (i == pageNum) {
-            if (widgets[i]->isHidden() == true) {
-                widgets[i]->show();
-            }
-        } else {
-            if (widgets[i]->isHidden() == false) {
-                widgets[i]->hide();
-            }
-        }
+    if (pageNum == ListPage || running || pageNum == FinalPage) {
+        refreshMirrors();
     }
 
-    buttonsWidget->onButtons(pageNum);
-
-    if (pageNum == 1) {
-        newProjTab()->updateNext();
-    }
-    fitScrollArea(pagesScroll);
-}
-
-
-void HTTraQt::enterStartPage()
-{
-    // WinHTTrack keeps the name the project page was left with, so New and Open then use a new window.
-    if (currentTab == 1) {
-        NewProjTab *tab = newProjTab();
-        const QString base = tab->editBasePath->text();
-        const QString name = usableProjectName(base, tab->comboProjName->currentText());
-        typedProjectDir = name.isEmpty() ? QString() : base + "/" + name;
-    }
+    showView();
 }
 
 
@@ -1039,12 +1130,7 @@ bool HTTraQt::enterOptionsPage()
         }
     }
 
-    bool nProj = rebuildWorkDirView();
-
-    if (currentTab == 1) {
-        // A child of the project folder, so that the tree opens the project folder.
-        dirView->scrollTo(dModel.index(currentProjectDir() + "/hts-cache"));
-    }
+    const bool nProj = prepareBaseFolder();
 
     QString url;
     GetProfile("CurrentUrl", url);
@@ -1052,7 +1138,7 @@ bool HTTraQt::enterOptionsPage()
 
     QString urlFile;
     GetProfile("CurrentURLList", urlFile);
-    optionsTab()->label1286->setText(urlFile);
+    optionsTab()->setUrlListFile(urlFile);
 
     QComboBox *actionBox = optionsTab()->comboAction;
 
@@ -1079,6 +1165,195 @@ bool HTTraQt::enterOptionsPage()
     projectChosen = true;
     showProjectTitle();
 
+    // The form now holds what the project saved, so say where that came from.
+    const MirrorInfo saved = readMirror(currentProjectDir());
+    Banner *banner = optionsTab()->banner;
+
+    if (saved.state == MirrorInfo::NoSettings) {
+        banner->hide();
+    } else if (saved.lastRun.isValid()) {
+        QString icon, word;
+        int tone;
+        mirrorStateLook(saved.state, &icon, &word, &tone);
+        banner->show(Banner::Info, translate(_UI_PROJECT_EXISTS), translate(_UI_EXISTS_RUN).arg(lastRunText(saved.lastRun, QDateTime::currentDateTime()), word));
+    } else {
+        banner->show(Banner::Info, translate(_UI_PROJECT_EXISTS), translate(_UI_EXISTS_NEW));
+    }
+
+    optionsTab()->updateOptionCount();
+    return true;
+}
+
+
+void HTTraQt::unsettleProject()
+{
+    if (currentTab != OptionsPage && currentTab != ConfirmPage) {
+        return;
+    }
+
+    OptionsTab *form = optionsTab();
+
+    // What the other project saved goes away again, but not what the user typed.
+    if (urlPageFromProject) {
+        QString url, list;
+        GetProfile("CurrentUrl", url);
+        GetProfile("CurrentURLList", list);
+
+        if (form->textEdit->toPlainText().trimmed() == url.trimmed()) {
+            form->textEdit->clear();
+        }
+
+        if (form->urlListFile() == list.trimmed()) {
+            form->setUrlListFile(QString());
+        }
+
+        form->comboAction->setCurrentIndex(0);
+
+        if (optionsFromProject) {
+            initOptions();
+            readSettings(true);
+        }
+
+        SetProfile("CurrentUrl", QString());
+        SetProfile("CurrentURLList", QString());
+        SetProfile("CurrentAction", 0);
+    }
+
+    optionsFromProject = urlPageFromProject = false;
+    projectChosen = false;
+    wizardOptionsDir.clear();
+    actionProject.clear();
+    form->banner->hide();
+    form->showLoginCookies(0);
+    form->updateOptionCount();
+    currentTab = NewProjPage;
+    showProjectTitle();
+    buttonsWidget->onButtons(currentTab);
+}
+
+
+bool HTTraQt::settleProject()
+{
+    if (currentTab == OptionsPage || currentTab == ConfirmPage) {
+        const QString name = newProjTab()->comboProjName->currentText();
+        const QString base = newProjTab()->editBasePath->text();
+
+        if (base == currentWorkDir && (name == currentProject || usableProjectName(base, name) == currentProject)) {
+            return true;
+        }
+
+        unsettleProject();
+    }
+
+    if (currentTab != NewProjPage) {
+        return false;
+    }
+
+    OptionsTab *form = optionsTab();
+    const QString typed = form->textEdit->toPlainText();
+    const QString list = form->urlListFile();
+    const int action = form->comboAction->currentIndex();
+    const bool saved = newProjTab()->namesSavedProject();
+    activatePage(OptionsPage);
+
+    if (currentTab != OptionsPage) {
+        return false;
+    }
+
+    if (saved) {
+        const QStringList known = form->textEdit->toPlainText().split('\n');
+        QStringList added;
+
+        for (const QString &line : typed.split('\n')) {
+            if (!line.trimmed().isEmpty() && !known.contains(line.trimmed())) {
+                added << line.trimmed();
+            }
+        }
+
+        if (!added.isEmpty()) {
+            form->appendUrls(added);
+        }
+
+        if (form->urlListFile().isEmpty()) {
+            form->setUrlListFile(list);
+        }
+    } else {
+        form->textEdit->setPlainText(typed);
+        form->setUrlListFile(list);
+        form->comboAction->setCurrentIndex(isContinueAction(action) && !checkContinue(false) ? 0 : action);
+    }
+
+    buttonsWidget->updateFooter();
+    return true;
+}
+
+
+bool HTTraQt::startForm()
+{
+    if (currentTab < NewProjPage || currentTab > ConfirmPage) {
+        return false;
+    }
+
+    if (optionsTab()->checkAddresses() > 0) {
+        optionsTab()->textEdit->setFocus();
+        return false;
+    }
+
+    const bool unknown = currentTab == NewProjPage;
+    const bool saved = newProjTab()->namesSavedProject();
+
+    // The name turned out to be a saved project, so the user looks at what it holds before it starts.
+    if (!settleProject() || (unknown && saved)) {
+        return false;
+    }
+
+    currentTab = OptionsPage; // so that the checks run again after a refusal
+    activatePage(ConfirmPage);
+
+    if (currentTab == ConfirmPage) {
+        activatePage(ProgressPage);
+    }
+
+    if (currentTab != ProgressPage) {
+        currentTab = OptionsPage;
+        buttonsWidget->onButtons(currentTab);
+        return false;
+    }
+
+    return true;
+}
+
+
+bool HTTraQt::saveForm()
+{
+    const bool unknown = currentTab == NewProjPage;
+    const bool saved = newProjTab()->namesSavedProject();
+
+    if (!settleProject() || (unknown && saved)) {
+        return false;
+    }
+
+    if (optionsTab()->hasAddresses()) {
+        currentTab = OptionsPage;
+        activatePage(ConfirmPage);
+
+        if (currentTab != ConfirmPage) {
+            return false;
+        }
+
+        currentTab = OptionsPage;
+    }
+
+    getMainOptionsFromGUI();
+
+    if (!writeSettings(false)) {
+        return false;
+    }
+
+    rememberProject();
+    writeLoginBundles();
+    buildTopIndex(); // as WinHTTrack does, so the new project shows in the base folder's index
+    restartWizard();
     return true;
 }
 
@@ -1210,12 +1485,18 @@ void HTTraQt::notifyMirrorEnd()
 
     QApplication::beep();
     QApplication::alert(this);
+
+    if (trayIcon != nullptr && trayIcon->isVisible() && finalTab()->lastEnd()) {
+        QString title = translate(mirrorEndTitleId(*finalTab()->lastEnd()));
+        const QString text = QString(translate(_UI_NOTICE_TEXT)).arg(currentProject, QString::number(SInfo.stat_written), byteCountText(SInfo.stat_bytes));
+        trayIcon->showMessage(title.section('\n', 0, 0), text);
+    }
 }
 
 
-void HTTraQt::showLogWindow(bool errors)
+void HTTraQt::showLogWindow(bool errors, const QString &project)
 {
-    const QString dir = currentProjectDir();
+    const QString dir = project.isEmpty() ? currentProjectDir() : project;
 
     if (logWindow != nullptr && logWindowDir == dir) {
         logWindow->showLog(errors);
@@ -1240,18 +1521,20 @@ void HTTraQt::showLogWindow(bool errors)
     }
 
     QString l = translate(_NOLOGFILES);
-    l.replace("%s", currentProject);
+    l.replace("%s", QFileInfo(dir).fileName());
     MessageBox::exec(this, translate(_ERROR), l, QMessageBox::Warning);
 }
 
 void HTTraQt::quit()
 {
     if (!quitConfirmed) {
-        // WinHTTrack asks only in the middle of the wizard, and during a mirror.
-        const bool ask = mth != nullptr || currentTab == 1 || currentTab == 3 || currentTab == 4;
+        // Ask only when a mirror would stop, or when the form holds something the user would lose.
+        const bool form = currentTab >= NewProjPage && currentTab <= ConfirmPage;
+        const bool ask = mth != nullptr || currentTab == ProgressPage || (form && (newProjTab()->hasName() || optionsTab()->hasAddresses()));
 
         // A second Exit can confirm while this box is open, and must not press Stop twice.
-        if (ask && (MessageBox::exec(this, translate(_QUIT), translate(_REALLYQUIT), QMessageBox::Question) == QMessageBox::No
+        if (ask && (!MessageBox::ask(this, translate(_QUIT), translate(_REALLYQUIT) + (mth != nullptr ? "\n" + translate(_UI_STOP_HELP) : QString()),
+                                     translate(_UI_QUIT), translate(mth != nullptr ? _UI_KEEP_RUNNING : _CANCEL))
                     || quitConfirmed)) {
             return;
         }
@@ -1267,6 +1550,17 @@ void HTTraQt::quit()
     }
 
     qApp->quit();
+}
+
+
+void HTTraQt::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+
+    // Another window or program may have changed the projects.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && pageStack != nullptr) {
+        refreshMirrors();
+    }
 }
 
 

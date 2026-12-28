@@ -13,6 +13,7 @@
 #include <httrack-library.h>
 
 #include "../main/includes/translator.h"
+#include "../main/includes/uikit.h"
 #include "includes/AcceptDialog.h"
 #include "../main/includes/fitscreen.h"
 #include "../main/includes/acceptrows.h"
@@ -48,10 +49,15 @@ AcceptDialog::AcceptDialog(QWidget *parent, const QMap<QString, QString> &values
     QVBoxLayout *top = new QVBoxLayout(this);
     QLabel *tip = new QLabel(cTranslator::translate(_ACCEPT_HEADERS_TIP));
     tip->setWordWrap(true);
+    Theme::setTone(tip, Theme::TextSecondary);
     top->addWidget(tip);
 
-    QFormLayout *form = new QFormLayout;
-    top->addLayout(form);
+    QWidget *fields = new QWidget(this);
+    fields->setObjectName("acceptFields");
+    QFormLayout *form = new QFormLayout(fields);
+    form->setContentsMargins(0, 0, 0, 0);
+    top->setSpacing(16);
+    top->addWidget(fields);
 
     for (const char *kind : kinds) {
         QComboBox *row = new QComboBox;
@@ -74,6 +80,7 @@ AcceptDialog::AcceptDialog(QWidget *parent, const QMap<QString, QString> &values
         connect(row, &QComboBox::editTextChanged, this, &AcceptDialog::showPresets);
         const int label = kind != nullptr ? kindLabel(kind) : _ACCEPT_DEFAULT;
         form->addRow(label >= 0 ? cTranslator::translate(label) : QString::fromLatin1(kind), row);
+        form->labelForField(row)->setMinimumHeight(row->sizeHint().height());
         rows << row;
     }
 
@@ -84,6 +91,7 @@ AcceptDialog::AcceptDialog(QWidget *parent, const QMap<QString, QString> &values
     buttons->button(QDialogButtonBox::Cancel)->setText(cTranslator::translate(_CANCEL));
     buttons->button(QDialogButtonBox::Help)->setObjectName("buttonHelp");
     buttons->button(QDialogButtonBox::Help)->setText(cTranslator::translate(_HELP));
+    styleButtons(buttons);
     connect(buttons, &QDialogButtonBox::helpRequested, this, [help]() {
         QDesktopServices::openUrl(help);
     });
@@ -92,7 +100,7 @@ AcceptDialog::AcceptDialog(QWidget *parent, const QMap<QString, QString> &values
     top->addWidget(buttons);
 
     showPresets();
-    fitWindow(this);
+    fitScrollArea(wrapInScrollArea(fields)); // the buttons stay in view on a small screen
 }
 
 // Each row's tooltip names the browsers that send its text.

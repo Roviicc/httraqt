@@ -176,7 +176,7 @@ void pollEngine()
     info.stat_errors = st.stat_errors;
     info.stat_back = st.nbk;
     info.stat_nsocket = st.stat_nsocket;
-    info.stat_bytes = st.nb;
+    info.stat_bytes = qMax<LLint>(st.nb, st.stat_bytes); // the engine clears nb, which adds the files under way, at the end
     info.stat_time = stat_time;
     info.lien_tot = ms.lien_tot;
     info.lien_n = ms.lien_n;

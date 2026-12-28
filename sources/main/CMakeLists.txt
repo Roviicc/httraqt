@@ -28,7 +28,6 @@ set(MAIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/translator.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/NewProjTab.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/OptionsTab.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/ProgressTab.cpp
-                 ${CMAKE_CURRENT_SOURCE_DIR}/StartTab.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/transferrow.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/TransferDialog.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/LinkDialog.cpp
@@ -50,6 +49,17 @@ set(MAIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/translator.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/wini.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/fitscreen.cpp
                  ${CMAKE_CURRENT_SOURCE_DIR}/attention.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/LogView.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/MirrorHead.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/MirrorsPage.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/PreferencesDialog.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/SettingsFrame.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/Sidebar.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/appstyle.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/icons.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/mirrorlist.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/theme.cpp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/uikit.cpp
                 PARENT_SCOPE)
 
 set(MAIN_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/includes/httraqt.h
@@ -73,19 +83,18 @@ set(MAIN_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/includes/httraqt.h
                  ${CMAKE_CURRENT_SOURCE_DIR}/includes/LogDialog.h
                  ${CMAKE_CURRENT_SOURCE_DIR}/includes/ConfirmTab.h
                  ${CMAKE_CURRENT_SOURCE_DIR}/includes/OptionsTab.h
-                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/StartTab.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/LogView.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/MirrorHead.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/MirrorsPage.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/PreferencesDialog.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/SettingsFrame.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/Sidebar.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/appstyle.h
+                 ${CMAKE_CURRENT_SOURCE_DIR}/includes/uikit.h
                 PARENT_SCOPE)
 
-set(MAIN_FORMS  ${CMAKE_CURRENT_SOURCE_DIR}/forms/AboutDialog.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/buttonPanel.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/ConfirmTab.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/FinalTab.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/InsertUrlDialog.ui
+SET( MAIN_FORMS
                 ${CMAKE_CURRENT_SOURCE_DIR}/forms/mainForm.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/NewProjTab.ui 
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsTab.ui
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/ProgressTab.ui 
-                ${CMAKE_CURRENT_SOURCE_DIR}/forms/StartTab.ui
                 PARENT_SCOPE)
 
 

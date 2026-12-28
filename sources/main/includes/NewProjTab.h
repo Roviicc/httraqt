@@ -21,14 +21,21 @@
 #ifndef NEWPROJECTWIDGET_H
 #define NEWPROJECTWIDGET_H
 
-#include "ui_NewProjTab.h"
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QWidget>
 #include "httraqt.h"
 
 
 class HTTraQt;
+class QGridLayout;
+class ElidedLabel;
+class QTimer;
 struct ProjectRef;
 
-class NewProjTab : public QWidget, public Ui::NewProjTab, public cTranslator
+class NewProjTab : public QWidget, public cTranslator
 {
         Q_OBJECT
 
@@ -47,6 +54,30 @@ class NewProjTab : public QWidget, public Ui::NewProjTab, public cTranslator
         void clearEntry();
         /// Enables Next only while the name box holds a usable project name.
         void updateNext();
+        /// Does the name box name a project that has saved settings?
+        bool namesSavedProject() const;
+        /// Does the name box hold a usable project name?
+        bool hasName() const;
+        /// Puts @p field right of the base path.
+        void setActionField(QWidget *field);
+        /// Shows @p text as the reason why the base path cannot be used, or no error for "".
+        void showPathError(const QString &text);
+
+        QLabel *label01; ///< names the project name box
+        QLabel *label02; ///< names the category box
+        QLabel *label03; ///< says what the typed name stands for
+        QLabel *label04; ///< names the base path box
+        ElidedLabel *savedIn; ///< says where the project goes, or why it cannot
+        QComboBox *comboProjName;
+        QComboBox *comboProjCat;
+        QLineEdit *editBasePath;
+        QPushButton *label1228; ///< chooses the base path
+
+    signals:
+        /// The user is changing the name or the folder, so the project shown before is no longer the one meant.
+        void projectEdited();
+        /// The user named or picked a project that has saved settings.
+        void savedProjectNamed();
 
     protected:
         QStringList currentsubdirs;
@@ -61,6 +92,10 @@ class NewProjTab : public QWidget, public Ui::NewProjTab, public cTranslator
         bool categoryEdited = false; // Did the user change the category since Next last ran?
         /// Shows the saved URL and category of the project Next would open for @p typed, or the "new project" label.
         void showProjectInfo(const QString &typed);
+        /// Shows the folder that the project will use.
+        void updateSavedIn();
+        QGridLayout *grid;
+        QTimer *settle; ///< waits for a pause in the typing
 
     private slots:
         void workDirChanged();
@@ -69,7 +104,6 @@ class NewProjTab : public QWidget, public Ui::NewProjTab, public cTranslator
         void projectNameEdited(const QString &typed);
 
         void onBrowseProject();
-        void changeProjname(QString stl);
 };
 
 #endif

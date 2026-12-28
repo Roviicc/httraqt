@@ -40,6 +40,8 @@ class optionsSpider : public OptionsPage, private Ui::spiderForm
         QPlainTextEdit *aliasesTooLong() const;
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     private slots:
         void sitemapToggled(bool on);

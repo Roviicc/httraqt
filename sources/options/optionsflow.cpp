@@ -77,6 +77,34 @@ optionsFlow::optionsFlow(QWidget* parent, Qt::WindowFlags fl)
     setFlowCues(*this, *engineDefaults());
 
     initTextPoints();
+    arrange();
+}
+
+
+void optionsFlow::arrange()
+{
+    using F = Ui::flowForm;
+    startRows();
+    newCard();
+    addRow(F::label1201_2, F::labelConn);
+    addSwitch(F::label1033);
+    addRow(F::label1203, F::labelRetries);
+    F::editPauseFiles->setPlaceholderText(this->dialog->translate(_UI_NO_PAUSE));
+    addRow(F::labelPauseFiles, F::editPauseFiles);
+    addRow(F::labelMaxRetryAfter, F::editMaxRetryAfter);
+    newCard();
+    addRow(F::label1290, F::labelTimeout);
+    addSwitch(F::label1031_2);
+    F::label1055->setPlaceholderText(this->dialog->translate(_UI_NO_LIMIT));
+    addRow(F::label1202_2, F::label1055);
+    addSwitch(F::label1032);
+    newCard();
+    addSwitch(F::checkCheckCert);
+    addSwitch(F::checkNoCompression);
+    addRow(F::labelIPVersion, F::comboIPVersion, 200);
+    addRow(F::labelMptcp, F::comboMptcp, 200);
+    F::editBind->setPlaceholderText(this->dialog->translate(_UI_AUTOMATIC));
+    addRow(F::labelBind, F::editBind, 200);
 }
 
 

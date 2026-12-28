@@ -20,25 +20,46 @@
 
 #include "includes/httraqt.h"
 #include "includes/ConfirmTab.h"
+#include "includes/NewProjTab.h"
+#include "includes/OptionsTab.h"
 #include "includes/buttonPanel.h"
 #include "includes/resourcedirs.h"
+#include "includes/uikit.h"
 
+#include <QHBoxLayout>
 #include <QShortcut>
 
 buttonPanel::buttonPanel(QWidget *parent, Qt::WindowFlags fl)
     : QWidget(parent, fl)
 {
-    setupUi(this);
-
     this->mainWindow = static_cast<HTTraQt*>(parent);
+    setObjectName("buttonsForm");
 
-    connect(backButton, &QPushButton::clicked, this, &buttonPanel::onBack);
+    saveButton = makeButton(this, ButtonKind::Ghost);
+    stopButton = makeButton(this);
+    nextButton = makeButton(this, ButtonKind::Primary);
+    saveButton->setObjectName("saveButton");
+    stopButton->setObjectName("stopButton");
+    nextButton->setObjectName("nextButton");
+    QHBoxLayout *row = new QHBoxLayout(this);
+    row->setContentsMargins(24, 16, 24, 20);
+    row->setSpacing(8);
+
+    for (QPushButton *b : {saveButton, stopButton, nextButton}) {
+        setButtonLarge(b);
+        row->addWidget(b);
+
+        if (b == saveButton) {
+            row->addStretch(1);
+        }
+    }
+
     connect(nextButton, &QPushButton::clicked, this, &buttonPanel::onNext);
     connect(stopButton, &QPushButton::clicked, this, &buttonPanel::onStop);
-    connect(helpButton, &QPushButton::clicked, this, &buttonPanel::onHelp);
+    connect(saveButton, &QPushButton::clicked, this, &buttonPanel::onSave);
 
     // As in WinHTTrack, Escape presses Cancel on the progress page.
-    escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escape = new QShortcut(QKeySequence(Qt::Key_Escape), mainWindow);
     connect(escape, &QShortcut::activated, stopButton, &QAbstractButton::click);
 
     onButtons(0);
@@ -48,9 +69,7 @@ void buttonPanel::onStop()
 {
     // progress tab
     if (mainWindow->currentTab == 4) {
-        int ans = MessageBox::exec(this, translate(_STOPQ), translate(_STOPPROG), QMessageBox::Question);
-
-        if (ans == QMessageBox::Yes) {
+        if (MessageBox::ask(mainWindow, translate(_STOPQ), translate(_STOPQ) + "\n" + translate(_UI_STOP_HELP), translate(_UI_STOP), translate(_UI_KEEP_RUNNING))) {
             mainWindow->onStopAll();
         }
     } else if (mainWindow->currentTab >= 1 && mainWindow->currentTab <= 3) {
@@ -63,73 +82,44 @@ void buttonPanel::onStop()
 
 void buttonPanel::translateButtons()
 {
-    backButton->setText(translate(_PREVIOUS));
-    helpButton->setText(translate(_HELP));
-    backButton->setToolTip(translate(_PREVIOUS_TIP));
-    nextButton->setToolTip(translate(_NEXT_TIP));
-    helpButton->setToolTip(translate(_HELP_TIP));
+    saveButton->setText(translate(_UI_SAVE_ONLY));
+    saveButton->setToolTip(translate(_SAV_SETTINGS));
+    stopButton->setText(translate(_CANCEL));
 
-    switch (mainWindow->currentTab) {
-        case 0: { // start tab
-            nextButton->setText(translate(_NEXT));
-            stopButton->setText(translate(_EXIT));
-            break;
-        }
-
-        case 1: { // select proj tab
-            nextButton->setText(translate(_NEXT));
-            stopButton->setText(translate(_CANCEL));
-            break;
-        }
-
-        case 2: { // options tab
-            nextButton->setText(translate(_NEXT));
-            stopButton->setText(translate(_CANCEL));
-            break;
-        }
-
-        case 3: { // confirm tab
-            nextButton->setText(translate(_FINISH));
-            stopButton->setText(translate(_CANCEL));
-            break;
-        }
-
-        case 4: { // progress tab
-            nextButton->setText(translate(_NEXT));
-            stopButton->setText(translate(_CANCEL)); // as WinHTTrack names it
-            break;
-        }
-
-        case 5: { // log tab, back to the start page
-            nextButton->setText(translate(_FINISH));
-            stopButton->setText(translate(_EXIT));
-            break;
-        }
-
-        default:
-            break;
-    }
+    const ConfirmTab *confirm = mainWindow->confirmTab();
+    const QString at = confirm != nullptr ? confirm->startTime() : QString();
+    nextButton->setText(at.isEmpty() ? translate(_UI_START_MIRROR) : translate(_UI_START_AT).arg(at));
 }
 
 
 void buttonPanel::onButtons(int n)
 {
-    // for: start; select proj; options; delay; progress; log pages
-    unsigned char mask[8] = {0x06, 0x07, 0x07, 0x07, 0x02, 0x06, 0x00};
-    unsigned char m;
-
     if (n < 0 || n > 5) {
         return;
     }
 
-    m = mask[n];
+    translateButtons();
+    escape->setEnabled(n == 4 && !mainWindow->showsList());
+    stopButton->setEnabled(n >= 1);
+    updateFooter();
+}
+
+
+void buttonPanel::updateFooter()
+{
+    const int page = mainWindow->currentTab;
+    const bool form = page >= 1 && page <= 3;
+
+    if (!form) {
+        saveButton->setEnabled(false);
+        nextButton->setEnabled(false);
+        return;
+    }
 
     translateButtons();
-
-    backButton->setEnabled((m & 0x01));
-    stopButton->setEnabled((m & 0x02));
-    escape->setEnabled(n == 4);
-    nextButton->setEnabled((m & 0x04));
+    const bool named = mainWindow->newProjTab()->hasName();
+    saveButton->setEnabled(named);
+    nextButton->setEnabled(named && mainWindow->optionsTab()->hasAddresses());
 }
 
 
@@ -139,43 +129,13 @@ void buttonPanel::onHelp()
 }
 
 
-void buttonPanel::onBack()
+void buttonPanel::onSave()
 {
-    if (mainWindow->currentTab == 0) {
-        return;
-    }
-
-    if (mainWindow->currentTab == 2) {
-        mainWindow->getMainOptionsFromGUI(); // keeps the typed URLs for Next
-    }
-
-    mainWindow->activatePage(mainWindow->currentTab - 1);
+    std::ignore = mainWindow->saveForm();
 }
 
 
 void buttonPanel::onNext()
 {
-    if (mainWindow->currentTab == 5) {
-        mainWindow->restartWizard();
-        return;
-    }
-
-    if (mainWindow->currentTab == HTTraQt::ConfirmPage) {
-        if (mainWindow->confirmTab()->radioStart->isChecked() == false) {
-            mainWindow->getMainOptionsFromGUI();
-
-            if (!mainWindow->writeSettings(false)) {
-                return;
-            }
-
-            mainWindow->rememberProject();
-            mainWindow->writeLoginBundles();
-            mainWindow->buildTopIndex(); // as WinHTTrack does, so the new project shows in the base folder's index
-            mainWindow->restartWizard();
-            return;
-        }
-    }
-
-    mainWindow->activatePage(mainWindow->currentTab + 1);
+    std::ignore = mainWindow->startForm();
 }
-

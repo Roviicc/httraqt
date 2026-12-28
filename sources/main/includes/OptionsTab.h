@@ -21,16 +21,22 @@
 #ifndef MAINOPTIONS_H
 #define MAINOPTIONS_H
 
+#include <QComboBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QTextEdit>
 #include <QString>
 #include <QWidget>
 
 #include "httraqt.h"
-#include "ui_OptionsTab.h"
 
 
+class Banner;
+class Chip;
 class HTTraQt;
+class SettingRow;
 
-class OptionsTab: public QWidget, public Ui::OptionsTab, public cTranslator
+class OptionsTab: public QWidget, public cTranslator
 {
         Q_OBJECT
     public:
@@ -42,6 +48,34 @@ class OptionsTab: public QWidget, public Ui::OptionsTab, public cTranslator
         void updateLastAction();
         /// Returns the URL list file path with surrounding spaces removed, as it is stored and read.
         QString urlListFile() const;
+        void setUrlListFile(const QString &path);
+        /// Marks the lines that are not web addresses, and returns the number of the first one, or 0.
+        int checkAddresses();
+        /// Does the page hold an address or a list of them?
+        bool hasAddresses() const;
+        /// Shows how many options differ from HTTrack's defaults.
+        void updateOptionCount();
+        /// Shows how many cookies the login that waits to be saved holds. 0 hides it.
+        void showLoginCookies(int cookies);
+        /// Appends @p urls to the URL box, one per line, starting on a new line.
+        void appendUrls(const QStringList &urls);
+
+        QLabel *label03;      ///< names the URL box
+        QTextEdit *textEdit;  ///< the URL box
+        QLabel *label03_2;    ///< says what the URL box takes for the chosen action
+        QPushButton *label04; ///< adds a URL
+        QPushButton *label05_2; ///< pastes the clipboard
+        QPushButton *label12; ///< picks a URL list file
+        QLabel *label1286;    ///< holds the path of the URL list file, never shown
+        QLabel *label02;      ///< names the action box
+        QComboBox *comboAction;
+        QPushButton *label01; ///< opens the options
+        QPushButton *loginButton;
+        Banner *banner;       ///< says that the project exists
+
+    signals:
+        /// The user changed what the page holds.
+        void edited();
 
     protected:
         void changeEvent(QEvent *event) override;
@@ -59,15 +93,18 @@ class OptionsTab: public QWidget, public Ui::OptionsTab, public cTranslator
         static int hl01[7];
 
     private:
-        /// Appends @p urls to the URL box, one per line, starting on a new line.
-        void appendUrls(const QStringList &urls);
+        /// Shows a chip for the list file, or hides it.
+        void updateChips();
         /// Opens the browser window for the address on the cursor's line.
         void browserLogin();
         bool loginOpen = false;  ///< a login window of the URL box is open
         /// Keeps one line of the URL box visible at the current font.
         void fitUrlBoxMinimum();
         HTTraQt* mainWindow;
-        QPushButton *loginButton;
+        Chip *listChip;
+        Chip *loginChip;
+        SettingRow *optionsRow;
+        int loginCookies = 0;
 };
 
 #endif

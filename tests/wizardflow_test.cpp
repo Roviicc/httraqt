@@ -1,40 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-// Checks the wizard against WinHTTrack: Back then Next keeps the URLs, Cancel goes back to the welcome page,
-// only Finish saves the project, and Cancel, "save settings only" and Finish start a fresh wizard.
+// Checks the New project form: a renamed project keeps what was typed, Cancel drops it, only Start and Save save the project,
+// a saved project shows what it holds before it starts, and each ending gives a fresh form.
 
+#include <tuple>
 #include <QFile>
+#include <QKeyEvent>
 #include <QPushButton>
-#include <QRadioButton>
 #include "wizardtest.h"
 #include "OptionsDialog.h"
+#include "OptionsTab.h"
 #include "translator.h"
+#include "uikit.h"
 
 using namespace wizard;
 
 namespace
 {
 enum OwnStep {
-    ToProject, NameAbandoned, TypeUrl, AbandonedOptionsOk, BackToProject, NextAgain, CheckCancelled,
-    NameFirst, FirstOptions, NameSecond, SecondOptions, NameOld, EditOld, OldOptionsOk, CheckOldCancelled,
-    NameOldAgain, TypeSavedUrl, SaveOnly, CheckSaved, CheckFreshProject, CheckFinished,
-    PickThenType, BackToTyped, CheckTyped, EditOldAgain, RenameOld, CheckReset, SaveCopy, CheckCopy, Done
+    WriteOld, TypeAbandoned, AbandonedOptionsOk, CheckAbandoned, RenameNew, EditOld, OldOptionsOk, CheckOldCancelled,
+    StartOld, SaveOld, CheckSaved, TypeThenOld, LeaveOld, SaveCopy, CheckCopy, Done
 };
 
 const QString abandonedUrl = "http://127.0.0.1:1/abandoned";
 const QString savedUrl = "http://127.0.0.1:1/saved";
 const QString renamedUrl = "http://127.0.0.1:1/renamed";
-const QString droppedUrl = "http://127.0.0.1:1/dropped";
 const QString copiedUrl = "http://127.0.0.1:1/copied";
 const QByteArray oldProfile = "Category=Old\nCurrentAction=1\nNear=1\n";
 QString base;
 QByteArray oldBefore;
-
-void click(QAbstractButton *button)
-{
-    QTimer::singleShot(0, button, &QAbstractButton::click);
-}
 
 QComboBox *projectName()
 {
@@ -79,20 +74,26 @@ int nearStart()
     return n;
 }
 
-void expectCancel(const char *why)
+/// Fails unless the window is back on the list with an empty form.
+void checkFresh(const char *why)
 {
-    if (app->buttonsWidget->stopButton->text() != cTranslator::translate(_CANCEL)) {
+    if (app->currentTab != Start || app->formOverlay->isVisible() || nearStart() != 0 || app->projectChosen || !urlBox()->toPlainText().isEmpty()
+            || !projectName()->currentText().isEmpty() || action()->currentIndex() != 0) {
         fail(why);
     }
 }
 
-/// Fails unless the wizard is back on a fresh welcome page.
-void checkFresh(const char *why)
+/// Opens an empty form and names the project in it, as the user does.
+void openForm(const QString &project)
 {
-    if (app->currentTab != Start || nearStart() != 0 || app->projectChosen
-            || !app->widgets[Confirm]->findChild<QRadioButton *>("radioStart")->isChecked()) {
-        fail(why);
+    app->newProjAct->trigger();
+
+    if (app->currentTab != NewProject) {
+        fail("New project did not open the form");
     }
+
+    app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
+    projectName()->setEditText(project);
 }
 
 /// Opens "Set options..." on the URL page.
@@ -123,9 +124,10 @@ void tick(const QString &, const QString &dir)
     }
 
     buttonPanel *buttons = app->buttonsWidget;
+    OptionsTab *form = app->optionsTab();
 
     switch (step) {
-    case ToProject: {
+    case WriteOld: {
         QFile old(base + "/old/hts-cache/winprofile.ini");
 
         if (!QDir().mkpath(base + "/old/hts-cache") || !old.open(QIODevice::WriteOnly) || old.write(oldProfile) < 0) {
@@ -133,370 +135,202 @@ void tick(const QString &, const QString &dir)
         }
 
         old.close();
-        click(buttons->nextButton);
         next();
         break;
     }
 
-    case NameAbandoned:
-        if (app->currentTab == NewProject) {
-            expectCancel("the project page has no Cancel");
-            app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
-            projectName()->setEditText("abandoned");
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case TypeUrl:
-        if (app->currentTab == Options) {
-            app->currentWorkDir = base;
-            urlBox()->setText(abandonedUrl);
-            action()->setCurrentIndex(1);
-            app->SetProfile("Near", 1);
-            openOptions();
-            next();
-        }
-
+    // What the user types before the options open is kept.
+    case TypeAbandoned:
+        openForm("abandoned");
+        urlBox()->setPlainText(abandonedUrl);
+        action()->setCurrentIndex(1);
+        openOptions();
+        next();
         break;
 
     case AbandonedOptionsOk:
         if (pressOptionsOk()) {
-            click(buttons->backButton);
             next();
         }
 
         break;
 
-    case BackToProject:
-        if (app->currentTab == NewProject) {
+    case CheckAbandoned:
+        if (QApplication::activeModalWidget() == nullptr) {
+            if (app->currentTab != NewProject || urlBox()->toPlainText().trimmed() != abandonedUrl || action()->currentIndex() != 1) {
+                fail("opening the options lost the address or the action");
+            }
+
             if (saved("abandoned")) {
-                fail("the project was saved before Finish");
+                fail("the project was saved before Start");
             }
 
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case NextAgain:
-        if (app->currentTab == Options) {
-            if (urlBox()->toPlainText().trimmed() != abandonedUrl || nearStart() != 1) {
-                fail("Back then Next lost the URL or the options");
-            }
-
-            expectCancel("the URL page has no Cancel");
+            app->SetProfile("Near", 1);
             click(buttons->stopButton);
             next();
         }
 
         break;
 
-    case CheckCancelled:
+    case RenameNew:
         if (app->currentTab == Start) {
-            checkFresh("Cancel kept the options");
+            checkFresh("Cancel kept the form or the options");
 
             if (saved("abandoned")) {
                 fail("Cancel left a saved project");
             }
 
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case NameFirst:
-        if (app->currentTab == NewProject) {
-            if (!projectName()->currentText().isEmpty()) {
-                fail("Cancel kept the project name");
-            }
-
-            if (buttons->nextButton->isEnabled()) {
-                fail("Next is enabled with no project name after Cancel");
-            }
+            openForm("first");
 
             if (projectName()->findText("old") < 0) {
-                fail("the project page does not list the old project");
+                fail("the form does not list the old project");
             }
 
-            projectName()->setEditText("first");
-            click(buttons->nextButton);
-            next();
-        }
+            urlBox()->setPlainText(renamedUrl);
 
-        break;
-
-    case FirstOptions:
-        if (app->currentTab == Options) {
-            if (!urlBox()->toPlainText().isEmpty() || action()->currentIndex() != 0) {
-                fail("Cancel kept the URLs or the action");
+            if (!app->settleProject()) {
+                fail("the form refused a new project");
             }
 
-            if (nearStart() != 0) {
-                fail("the loaded options outlived Cancel");
-            }
-
-            urlBox()->setText(renamedUrl);
             app->SetProfile("Near", 1);
-            click(buttons->backButton);
-            next();
-        }
-
-        break;
-
-    case NameSecond:
-        if (app->currentTab == NewProject) {
             projectName()->setEditText("second");
-            click(buttons->nextButton);
-            next();
-        }
 
-        break;
-
-    case SecondOptions:
-        if (app->currentTab == Options) {
-            if (urlBox()->toPlainText().trimmed() != renamedUrl || nearStart() != 1) {
-                fail("renaming a new project lost its URLs or options");
+            if (!app->settleProject() || urlBox()->toPlainText().trimmed() != renamedUrl || nearStart() != 1) {
+                fail("renaming a new project lost its address or options");
             }
 
-            click(buttons->backButton);
-            next();
-        }
-
-        break;
-
-    case NameOld:
-        if (app->currentTab == NewProject) {
-            projectName()->setEditText("old");
-            click(buttons->nextButton);
             next();
         }
 
         break;
 
     case EditOld:
-        if (app->currentTab == Options) {
-            if (nearStart() != 1) {
-                fail("the old project's options were not loaded");
-            }
+        app->restartWizard(); // a form with a project would send the new one to another window
+        openForm("old");
 
-            if (action()->currentIndex() != 1) {
-                fail("the old project's action was not restored");
-            }
-
-            action()->setCurrentIndex(2);
-            urlBox()->setText(abandonedUrl);
-            openOptions();
-            next();
+        if (!app->settleProject() || nearStart() != 1 || action()->currentIndex() != 1 || form->banner->isHidden()) {
+            fail("the old project's options and action were not loaded, or no note says so");
         }
 
+        action()->setCurrentIndex(2);
+        urlBox()->setPlainText(abandonedUrl);
+        openOptions();
+        next();
         break;
 
     case OldOptionsOk:
         if (pressOptionsOk()) {
-            click(buttons->stopButton);
             next();
         }
 
         break;
 
     case CheckOldCancelled:
-        if (app->currentTab == Start) {
+        if (QApplication::activeModalWidget() == nullptr) {
+            app->restartWizard();
+
             if (oldProfileText() != oldProfile) {
-                fail("the options dialog saved the old project before Finish");
+                fail("the options dialog saved the old project before Start");
             }
 
-            click(buttons->nextButton);
             next();
         }
 
         break;
 
-    case NameOldAgain:
-        if (app->currentTab == NewProject) {
-            projectName()->setEditText("old");
-            click(buttons->nextButton);
-            next();
+    // A name that turns out to be a saved project first shows what it holds.
+    case StartOld:
+        openForm("old");
+        urlBox()->setPlainText(savedUrl);
+        std::ignore = app->startForm();
+
+        if (app->currentTab != Options || form->banner->isHidden() || nearStart() != 1) {
+            fail("a saved project started before the user saw its options");
         }
 
+        if (urlBox()->toPlainText().trimmed() != savedUrl || oldProfileText().contains(savedUrl.toUtf8())) {
+            fail("the typed address is lost, or was saved before Start");
+        }
+
+        next();
         break;
 
-    case TypeSavedUrl:
-        if (app->currentTab == Options) {
-            if (nearStart() != 1) {
-                fail("the old project's options were not loaded again after Cancel");
-            }
-
-            if (action()->currentIndex() != 1) {
-                fail("the old project's action was not restored after Cancel");
-            }
-
-            urlBox()->setText(savedUrl);
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case SaveOnly:
-        if (app->currentTab == Confirm) {
-            expectCancel("the confirm page has no Cancel");
-
-            // _ADJ on this page says "press FINISH", as in WinHTTrack.
-            if (buttons->nextButton->text() != cTranslator::translate(_FINISH)) {
-                fail("the confirm page's button is not Finish");
-            }
-
-            if (QFile::exists(base + "/old.whtt") || oldProfileText().contains(savedUrl.toUtf8())) {
-                fail("the old project was saved before Finish");
-            }
-
-            app->widgets[Confirm]->findChild<QRadioButton *>("radioSave")->setChecked(true);
-            click(buttons->nextButton);
-            next();
-        }
-
+    case SaveOld:
+        click(buttons->saveButton);
+        next();
         break;
 
     case CheckSaved:
         if (app->currentTab == Start) {
             if (!oldProfileText().contains(savedUrl.toUtf8()) || !QFile::exists(base + "/old.whtt")) {
-                fail("\"save settings only\" did not save the project");
+                fail("Save did not save the project");
             }
 
-            checkFresh("\"save settings only\" kept the options");
+            checkFresh("Save kept the form or the options");
 
-            // A project made after the project page was last shown, as a mirror in this window makes one.
-            {
-                QFile made(base + "/made/hts-cache/winprofile.ini");
+            // A project made after the form was last shown, as a mirror in this window makes one.
+            QFile made(base + "/made/hts-cache/winprofile.ini");
 
-                if (!QDir().mkpath(base + "/made/hts-cache") || !made.open(QIODevice::WriteOnly) || made.write("Category=Made\n") < 0) {
-                    fail("cannot make a project");
-                }
+            if (!QDir().mkpath(base + "/made/hts-cache") || !made.open(QIODevice::WriteOnly) || made.write("Category=Made\n") < 0) {
+                fail("cannot make a project");
             }
 
-            click(buttons->nextButton);
+            made.close();
             next();
         }
 
         break;
 
-    case CheckFreshProject:
-        if (app->currentTab == NewProject) {
-            if (!projectName()->currentText().isEmpty()) {
-                fail("\"save settings only\" kept the project name");
-            }
+    // The note appears by itself once the typing pauses.
+    case TypeThenOld:
+        openForm("");
 
-            if (projectName()->findText("made") < 0) {
-                fail("the project page does not list a project made since it was last shown");
-            }
-
-            app->SetProfile("Near", 1);
-            app->projectChosen = true; // as after a mirror
-            app->activatePage(Final);
-            click(buttons->nextButton);
-            next();
+        if (projectName()->findText("made") < 0) {
+            fail("the form does not list a project made since it was last shown");
         }
 
-        break;
+        QMetaObject::invokeMethod(projectName()->lineEdit(), "clear");
 
-    case CheckFinished:
-        if (app->currentTab == Start) {
-            checkFresh("Finish kept the options");
-            click(buttons->nextButton);
-            next();
+        for (const QChar c : QString("old")) {
+            QKeyEvent key(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+            QCoreApplication::sendEvent(projectName()->lineEdit(), &key);
         }
 
+        next();
         break;
 
-    case PickThenType:
-        if (app->currentTab == NewProject) {
-            projectName()->setCurrentIndex(projectName()->findText("old"));
-            QMetaObject::invokeMethod(app->widgets[NewProject], "projectInfoSelected");
-            projectName()->setEditText("made");
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case BackToTyped:
+    case LeaveOld:
         if (app->currentTab == Options) {
-            click(buttons->backButton);
-            next();
-        }
-
-        break;
-
-    case CheckTyped:
-        if (app->currentTab == NewProject) {
-            if (projectName()->currentText() != "made" || app->widgets[NewProject]->findChild<QComboBox *>("comboProjCat")->currentText() != "Made") {
-                fail("Back shows the project picked before, not the one typed");
+            if (form->banner->isHidden() || urlBox()->toPlainText().trimmed() != savedUrl) {
+                fail("typing a saved project's name did not show what it holds");
             }
 
-            projectName()->setEditText("old");
-            click(buttons->nextButton);
-            next();
-        }
-
-        break;
-
-    case EditOldAgain:
-        if (app->currentTab == Options) {
+            // A new name after a saved project starts from the defaults and an empty form.
             oldBefore = oldProfileText() + fileText(base + "/old.whtt");
-
-            if (nearStart() != 1 || action()->currentIndex() != 1) {
-                fail("the old project's options and action are not shown");
-            }
-
-            urlBox()->setText(droppedUrl);
-            click(buttons->backButton);
-            next();
-        }
-
-        break;
-
-    case RenameOld:
-        if (app->currentTab == NewProject) {
             projectName()->setEditText("copied");
-            click(buttons->nextButton);
-            next();
-        }
 
-        break;
-
-    // As in WinHTTrack, a new name after an existing project starts from the defaults and an empty URL page.
-    case CheckReset:
-        if (app->currentTab == Options) {
-            if (!urlBox()->toPlainText().isEmpty() || nearStart() != 0 || action()->currentIndex() != 0) {
-                fail("a new name after an existing project kept its URLs, options or action");
+            if (!app->settleProject() || !urlBox()->toPlainText().isEmpty() || nearStart() != 0 || action()->currentIndex() != 0
+                    || !form->banner->isHidden()) {
+                fail("a new name after a saved project kept its address, options, action or note");
             }
 
-            urlBox()->setText(copiedUrl);
-            click(buttons->nextButton);
+            urlBox()->setPlainText(copiedUrl);
             next();
         }
 
         break;
 
     case SaveCopy:
-        if (app->currentTab == Confirm) {
-            app->widgets[Confirm]->findChild<QRadioButton *>("radioSave")->setChecked(true);
-            click(buttons->nextButton);
-            next();
-        }
-
+        click(buttons->saveButton);
+        next();
         break;
 
     case CheckCopy:
         if (app->currentTab == Start) {
             const QByteArray copied = profileText("copied");
 
-            if (!copied.contains(copiedUrl.toUtf8()) || copied.contains(droppedUrl.toUtf8()) || !copied.contains("Near=0")) {
-                fail("the new project was not saved with its own URL and the default options");
+            if (!copied.contains(copiedUrl.toUtf8()) || copied.contains(savedUrl.toUtf8()) || !copied.contains("Near=0")) {
+                fail("the new project was not saved with its own address and the default options");
             }
 
             if (oldProfileText() + fileText(base + "/old.whtt") != oldBefore) {

@@ -142,7 +142,7 @@ void warcMaxSizeGreyed(HTTraQt *app)
     QLineEdit *e = d.findChild<QLineEdit *>("editWarcMaxSize");
     QCheckBox *warc = d.findChild<QCheckBox *>("checkWarc");
     QLabel *label = d.findChild<QLabel *>("labelWarcMaxSize");
-    expect(label->text() == d.translate(_WARC_MAX_SIZE), "the segment size has its label");
+    expect(label->text() == QString(d.translate(_WARC_MAX_SIZE)).remove(':'), "the segment size has its label");
     expect(!e->isEnabled() && !label->isEnabled(), "WARC off greys the segment size");
     warc->setChecked(true);
     expect(e->isEnabled() && label->isEnabled(), "ticking WARC brings the segment size back");

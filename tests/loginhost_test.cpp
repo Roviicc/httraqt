@@ -15,6 +15,7 @@
 #include <functional>
 #include "httraqt.h"
 #include "loginbackend.h"
+#include "NewProjTab.h"
 #include "OptionsTab.h"
 #include "check.h"
 
@@ -169,6 +170,10 @@ int main(int argc, char **argv)
     expect(button->isEnabled() && button->toolTip().startsWith("Open a browser window"),
            "with a runtime, the button is enabled with its own tip");
 
+    // A login belongs to a project folder, so the form needs its name.
+    app->newProjAct->trigger();
+    app->newProjTab()->editBasePath->setText(work.path());
+    app->newProjTab()->comboProjName->setEditText("site");
     tab->textEdit->setPlainText("https://www.example.com/login");
     button->click();
     expect(fake.open.size() == 1, "the URL box login opens a window through the table");

@@ -18,24 +18,44 @@
  * License along with HTTraQt. If not, see  http://www.gnu.org/licenses    *
  ***************************************************************************/
 
+
 #ifndef FINWIDGET_H
 #define FINWIDGET_H
 
+#include <QLabel>
+#include <QPushButton>
 #include <optional>
 #include <QWidget>
 
 #include "httraqt.h"
+#include "LogView.h"
 #include "mirrorend.h"
-#include "ui_FinalTab.h"
+#include "mirrorlist.h"
 
 
 class HTTraQt;
+class MirrorHead;
+class QTabWidget;
 
-class FinalTab: public QWidget, public Ui::FinalTab, public cTranslator
+class FinalTab: public QWidget, public cTranslator
 {
         Q_OBJECT
     public:
         FinalTab(QWidget *parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
+        /// Shows a mirror that ran before, from its saved log.
+        void showPast(const MirrorInfo &mirror);
+
+        MirrorHead *head;
+        QTabWidget *logTabs;      ///< borrows the log pages of ProgressTab
+        QLabel *label1176;        ///< says more about how the mirror ended
+        QPushButton *label4;      ///< opens the copy in the browser
+        QPushButton *continueButton;
+        QPushButton *limitsButton;
+        QPushButton *againButton;
+        QPushButton *modifyButton;
+        QPushButton *folderButton;
+        QPushButton *updateButton;
+
     public slots:
         void translateTab(void);
         void showEndState(MirrorEnd end, const QString &message = QString(), const QString &reason = QString());
@@ -46,30 +66,22 @@ class FinalTab: public QWidget, public Ui::FinalTab, public cTranslator
             return endState;
         }
 
-    protected:
-        void showEvent(QShowEvent *event) override;
-        void hideEvent(QHideEvent *event) override;
-
     private slots:
         void onBrowseLocalWebsite();
-        void onViewLog();
-        void onBlink();
 
     private:
-        /// Names the log button after the mirror's errors, and blinks it while the page shows them.
-        void updateLogButton();
-        /// Shows or hides the log button's text, keeping its size and shortcut.
-        void showLogText(bool shown);
-        QTimer *logBlink;
-        bool logTextShown = true;
-        QSize logMinSize; ///< the minimum size the form gives the log button
-        /// Did the mirror shown on this page log any error?
-        bool hadErrors() const;
+        /// Copies the numbers of the mirror that just ended into the head.
+        void showNumbers();
+        /// Reads the numbers from the last line of a saved log.
+        void readNumbers(const QString &dir);
+        void updateLastRun();
         HTTraQt* mainWindow;
+        QLabel *lastRun;
+        MirrorInfo shown;
         std::optional<MirrorEnd> endState; ///< unset until a mirror ends
         QString endMessage; ///< the engine's message for a failed mirror
         QString endReason; ///< the engine's reason name for a failed or rolled-back mirror
-        EngineLog::FailedSummary failedLinks; ///< the links that failed during the mirror shown
+        int failedLinks = 0; ///< how many links failed during the mirror shown
 };
 
 #endif

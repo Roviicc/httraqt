@@ -26,6 +26,7 @@
 #include <QPushButton>
 #include <QStyle>
 #include "includes/httraqt.h"
+#include "includes/uikit.h"
 
 
 int MessageBox::exec(QWidget *parent, const QString &title, const QString &text, QMessageBox::Icon icon)
@@ -44,7 +45,28 @@ int MessageBox::exec(QWidget *parent, const QString &title, const QString &text,
         msgBox.button(QMessageBox::Yes)->setText(translate(_OK));
     }
 
+    styleButtons(msgBox.findChild<QDialogButtonBox *>());
     return msgBox.exec();
+}
+
+
+bool MessageBox::ask(QWidget *parent, const QString &title, const QString &text, const QString &yes, const QString &no, bool danger)
+{
+    QMessageBox msgBox(parent);
+    msgBox.setIcon(danger ? QMessageBox::Warning : QMessageBox::Question);
+    msgBox.setWindowTitle(title);
+    msgBox.setText(text);
+    msgBox.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    msgBox.button(QMessageBox::Yes)->setText(yes);
+    msgBox.button(QMessageBox::No)->setText(no);
+    styleButtons(msgBox.findChild<QDialogButtonBox *>());
+
+    if (danger) {
+        setButtonKind(msgBox.button(QMessageBox::Yes), ButtonKind::Danger);
+        msgBox.setDefaultButton(QMessageBox::No);
+    }
+
+    return msgBox.exec() == QMessageBox::Yes;
 }
 
 
@@ -98,12 +120,18 @@ int MessageBox::wordsBox(QWidget *parent, const QString &title, QStyle::Standard
         buttons->button(QDialogButtonBox::Ok)->setText(translate(_OK));
     }
 
+    styleButtons(buttons);
+    Theme::setType(list, Theme::Mono);
+    list->setMaximumHeight(Theme::scaled(140));
+    box.setMinimumWidth(Theme::scaled(440));
     QObject::connect(buttons, &QDialogButtonBox::accepted, &box, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &box, &QDialog::reject);
 
     grid->addWidget(above, 0, 1);
     grid->addWidget(list, 1, 1);
     grid->addWidget(below, 2, 1);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(12);
     grid->addWidget(buttons, 3, 0, 1, 2);
     return box.exec();
 }

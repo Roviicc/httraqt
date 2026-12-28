@@ -21,8 +21,9 @@
 #ifndef ABOUT_H
 #define ABOUT_H
 
+#include <QLabel>
+#include <QPushButton>
 #include "httraqt.h"
-#include "ui_AboutDialog.h"
 
 
 class HTTraQt;
@@ -30,18 +31,27 @@ class HTTraQt;
 #define HTTRACK_STR "https://www.httrack.com"
 #define HTTRAQT_STR "https://github.com/xroche/httraqt"
 
-class AboutDialog: public QDialog, public Ui::AboutDialog, public cTranslator
+class AboutDialog: public QDialog, public cTranslator
 {
         Q_OBJECT
     public:
         AboutDialog(QWidget *parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
 
+        QLabel *label_2; ///< the app's mark, which opens the web site
+        QLabel *label;   ///< the credits
+        QLabel *label_3; ///< how to help
+        QPushButton *pushButton;
 
     private:
         void translateDialog();
 
     private:
         HTTraQt* mainWindow;
+        QLabel *name;
+        QLabel *author;
+        QLabel *programVersion;
+        QLabel *engineVersion;
+        QLabel *engineName;
 };
 
 #endif

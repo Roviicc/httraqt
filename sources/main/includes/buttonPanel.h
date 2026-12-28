@@ -21,26 +21,32 @@
 #ifndef BUTTONPANEL_H
 #define BUTTONPANEL_H
 
+#include <QPushButton>
 #include "httraqt.h"
-#include "ui_buttonPanel.h"
 
 
 class HTTraQt;
 class QShortcut;
 
-class buttonPanel: public QWidget, public Ui::buttonsForm, public cTranslator
+class buttonPanel: public QWidget, public cTranslator
 {
         Q_OBJECT
     public:
         buttonPanel(QWidget *parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
         void translateButtons();
         void onButtons(int n);
+        /// Allows Start and Save only when the form holds what they need.
+        void updateFooter();
+
+        QPushButton *saveButton; ///< saves the settings without a start
+        QPushButton *stopButton; ///< Cancel, or Stop on the progress page
+        QPushButton *nextButton; ///< starts the mirror
 
     public slots:
         void onHelp();
         void onStop();
         void onNext();
-        void onBack();
+        void onSave();
 
     private:
         HTTraQt* mainWindow;

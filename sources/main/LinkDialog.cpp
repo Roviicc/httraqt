@@ -19,6 +19,7 @@
 #include "includes/LinkDialog.h"
 #include "includes/fitscreen.h"
 #include "includes/translator.h"
+#include "includes/uikit.h"
 
 QStringList LinkDialog::hostScopes(const char *question)
 {
@@ -59,10 +60,15 @@ LinkDialog::LinkDialog(const QString &question, const QStringList &scopes, QWidg
     QLabel *link = new QLabel(question, this);
     link->setTextFormat(Qt::PlainText);
     link->setWordWrap(true);
+    Theme::setType(link, Theme::Mono);
     link->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    QGroupBox *box = new QGroupBox(cTranslator::translate(_LINK_RULE), this);
+    QLabel *rule = makeLabel(this, Theme::BodyStrong);
+    rule->setText(cTranslator::translate(_LINK_RULE));
+    QGroupBox *box = new QGroupBox(this);
+    box->setAccessibleName(rule->text());
     QGridLayout *grid = new QGridLayout(box);
+    grid->setContentsMargins(16, 14, 16, 14);
     group = new QButtonGroup(this);
     static const int texts[] = { _LINK_IGNORE, _LINK_IGNORE_DIR, _LINK_IGNORE_DOMAIN,
                                  _LINK_PAGE_ONLY, _LINK_MIRROR_SITE, _LINK_MIRROR_DOMAIN,
@@ -104,7 +110,8 @@ LinkDialog::LinkDialog(const QString &question, const QStringList &scopes, QWidg
 
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, this);
     buttons->button(QDialogButtonBox::Ok)->setText(cTranslator::translate(_OK));
-    QPushButton *all = buttons->addButton(cTranslator::translate(_LINK_IGNORE_ALL), QDialogButtonBox::RejectRole);
+    QPushButton *all = buttons->addButton(cTranslator::translate(_LINK_IGNORE_ALL), QDialogButtonBox::ResetRole);
+    styleButtons(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(all, &QPushButton::clicked, this, [this]() {
         ignoreAll = true;
@@ -125,7 +132,9 @@ LinkDialog::LinkDialog(const QString &question, const QStringList &scopes, QWidg
     }
 
     QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->setSpacing(16);
     layout->addWidget(link);
+    layout->addWidget(rule);
     layout->addWidget(box);
     layout->addWidget(buttons);
     fitWindow(this);

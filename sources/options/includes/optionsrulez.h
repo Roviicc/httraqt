@@ -36,9 +36,21 @@ class optionsRulez : public OptionsPage, private Ui::rulezForm
 
     public:
         optionsRulez(QWidget* parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
+        int search(const QString &what) override;
+        /// Shows the rules as text that can be edited, or as a list.
+        void showText(bool on);
 
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
+        /// Lists the rules of the text box.
+        void fillList();
+        bool asText = false;
+        QWidget *list = nullptr;
+        QVBoxLayout *listColumn = nullptr;
+        RowCard *listCard = nullptr;
+        QPushButton *textButton = nullptr;
         void detectTypeInc(const QString &st, int i);
         void onChangeLinks(bool incl);
         QString ruleExample(int type) const;

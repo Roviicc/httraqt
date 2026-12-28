@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-// Checks the main window against WinHTTrack: Quit, File > New, accelerators, no toolbar, the icon and banner,
-// the URL box height, and Next greyed without a name.
-// With the argument "start", the window is closed on the welcome page instead.
+// Checks the main window: Quit, File > New, accelerators, no toolbar, the icon, and the form's buttons.
+// With the argument "start", the window is closed on the list instead.
 
 #include <cstdio>
 #include <cstdlib>
@@ -24,18 +23,16 @@
 #include <QToolBar>
 #include "httraqt.h"
 #include "buttonPanel.h"
+#include "uikit.h"
 #include "testdir.h"
 
 namespace
 {
 enum Page { Start, NewProject, Options, Confirm }; // order of HTTraQt::widgets
-enum Step {
-    NewOnStart, CheckNewOnStart, ToNewProject, NewOnNewProject, BackToNewProject, CloseOnNewProject, AnswerNo,
-    ToOptions, ToConfirm, CloseOnConfirm, BackToOptions, BackToProject, NewAfterProject, ToOptionsAgain, CloseOnOptions
-};
+enum Step { NewOnList, NewOnForm, CloseEmptyForm, CloseTypedForm, StayInForm, NewAfterProject, Quitting };
 
 HTTraQt *app;
-int step = NewOnStart;
+int step = NewOnList;
 QElapsedTimer sinceStep;
 QString spawned; // a second program creates this file
 
@@ -57,70 +54,73 @@ QMessageBox *question()
     return qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
 }
 
-void clickNext()
-{
-    QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
-}
-
-void clickBack()
-{
-    QTimer::singleShot(0, app->buttonsWidget->backButton, &QAbstractButton::click);
-}
-
 QComboBox *projectBox(const char *name)
 {
     return app->widgets[NewProject]->findChild<QComboBox *>(name);
 }
 
-/// With no usable project name, Next is greyed and the info box asks for one, as in WinHTTrack.
-void checkEmptyName()
+QTextEdit *urlBox()
 {
-    QLabel *info = app->widgets[NewProject]->findChild<QLabel *>("label03");
-    QLabel *label = app->widgets[NewProject]->findChild<QLabel *>("label01");
+    return app->widgets[Options]->findChild<QTextEdit *>("textEdit");
+}
+
+/// Start needs a usable project name and an address.
+void checkStartButton()
+{
+    QPushButton *start = app->buttonsWidget->nextButton;
+    QPushButton *save = app->buttonsWidget->saveButton;
     QLineEdit *basePath = app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath");
     projectBox("comboProjName")->setEditText("usable");
-    info->setText("stale");
-    label->setText("stale");
+
+    if (start->isEnabled() || !save->isEnabled()) {
+        fail("without an address, Start is not greyed, or Save is");
+    }
+
+    urlBox()->setPlainText("http://127.0.0.1:1/");
+
+    if (!start->isEnabled()) {
+        fail("Start stays greyed with a name and an address");
+    }
 
     for (const char *name : {"", "  ", ".."}) {
         projectBox("comboProjName")->setEditText(name);
 
-        if (app->buttonsWidget->nextButton->isEnabled() || info->text() != app->translate(_TYPENEWPROJ)
-                || label->text() != app->translate(_PROJNAME)) {
-            fail("Next is not greyed, or the info box does not ask for a name");
+        if (start->isEnabled() || save->isEnabled()) {
+            fail("Start or Save is not greyed without a usable name");
         }
     }
 
-    // " ." is a project in the old base folder only, and Next must judge the typed one.
+    // " ." is a project in the old base folder only, and the form must judge the typed one.
     const QString oldBase = basePath->text();
     QDir().mkpath(app->currentWorkDir + "/ ./hts-cache");
     basePath->setText(app->currentWorkDir + "/missing");
     projectBox("comboProjName")->setEditText(" .");
-    const bool greyed = !app->buttonsWidget->nextButton->isEnabled();
+    const bool greyed = !start->isEnabled();
     QDir(app->currentWorkDir + "/ .").removeRecursively();
     projectBox("comboProjName")->setEditText("");
     basePath->setText(oldBase);
+    urlBox()->clear();
 
     if (!greyed) {
-        fail("Next judged the name against another base folder than the typed one");
+        fail("the form judged the name against another base folder than the typed one");
     }
 }
 
-/// The URL box takes the page's free height, as in WinHTTrack, and the rows under it stay in view.
-void checkUrlBox()
+/// Everything in the form is in reach, and its buttons are always in view.
+void checkForm()
 {
-    QWidget *page = app->widgets[Options];
-    QTextEdit *box = page->findChild<QTextEdit *>("textEdit");
-    QWidget *lastRow = page->findChild<QWidget *>("label01");
-    QWidget *viewport = app->pagesScroll->viewport();
-
-    if (box->height() * 3 < page->height()) {
-        fail("the URL box is less than a third of the page high");
+    if (app->pagesScroll->horizontalScrollBar()->isVisible()) {
+        fail("the form scrolls across");
     }
 
-    if (app->pagesScroll->verticalScrollBar()->isVisible()
-            || lastRow->mapTo(viewport, QPoint(0, lastRow->height())).y() > viewport->height()) {
-        fail("the URL page scrolls, or Set options is out of view");
+    for (QWidget *button : {app->buttonsWidget->stopButton, app->buttonsWidget->nextButton}) {
+        if (!app->rect().contains(QRect(button->mapTo(app, QPoint(0, 0)), button->size()))) {
+            fail("a button of the form is out of view");
+        }
+    }
+
+    if (urlBox()->viewport()->height() < 3 * urlBox()->fontMetrics().lineSpacing()) {
+        fail("the address box shows fewer than three lines");
     }
 }
 
@@ -151,158 +151,85 @@ void tick(const QString &base)
     }
 
     switch (step) {
-    case NewOnStart:
+    case NewOnList:
+        app->newProjAct->trigger();
+
+        if (app->currentTab != NewProject || !app->formOverlay->isVisible()) {
+            fail("New on the list did not open the form");
+        }
+
+        projectBox("comboProjName")->setEditText("halftyped");
+        projectBox("comboProjCat")->setEditText("halfcat");
         app->newProjAct->trigger();
         next();
         break;
 
-    case CheckNewOnStart:
-        if (sinceStep.elapsed() >= 1500) {
-            if (QFile::exists(spawned) || app->currentTab != Start) {
-                fail("New on the welcome page did not reuse the window");
-            }
-
-            clickNext();
-            next();
+    case NewOnForm:
+        if (sinceStep.elapsed() < 1500) {
+            break;
         }
 
-        break;
-
-    case ToNewProject:
-        if (app->currentTab == NewProject) {
-            projectBox("comboProjName")->setEditText("halftyped");
-            projectBox("comboProjCat")->setEditText("halfcat");
-            app->newProjAct->trigger();
-            next();
+        if (QFile::exists(spawned) || app->currentTab != NewProject) {
+            fail("New before a project is open did not reuse the window");
         }
 
-        break;
-
-    case NewOnNewProject:
-        if (app->currentTab != Start) {
-            fail("New before a project is open did not go back to the welcome page");
+        if (!projectBox("comboProjName")->currentText().isEmpty() || !projectBox("comboProjCat")->currentText().isEmpty()) {
+            fail("New kept the half-typed project");
         }
 
-        clickNext();
+        checkStartButton();
+        checkForm();
         next();
         break;
 
-    case BackToNewProject:
-        if (app->currentTab == NewProject) {
-            if (projectBox("comboProjName")->currentText() == "halftyped" || projectBox("comboProjCat")->currentText() == "halfcat") {
-                fail("New kept the half-typed project");
-            }
-
-            checkEmptyName();
-
-            closeAndRefuse(false, "");
-            next();
-        }
-
-        break;
-
-    case CloseOnNewProject:
-        if (closeAndRefuse(true, "Quit on the project page did not ask")) {
-            next();
-        }
-
-        break;
-
-    case AnswerNo:
-        if (app->currentTab != NewProject || QFile::exists(spawned)) {
-            fail("No did not keep the window, or New started a second program");
-        }
-
+    case CloseEmptyForm:
         app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
         projectBox("comboProjName")->setEditText("mainwindow");
-
-        if (!app->buttonsWidget->nextButton->isEnabled()) {
-            fail("Next stays greyed with a project name");
-        }
-
-        clickNext();
+        closeAndRefuse(false, "");
         next();
         break;
 
-    case ToOptions:
-        if (app->currentTab == Options) {
-            checkUrlBox();
-            app->currentWorkDir = base; // page 2 of a new project reloads the stored base folder
-            app->widgets[Options]->findChild<QTextEdit *>("textEdit")->setText("http://127.0.0.1:1/");
-            projectBox("comboProjName")->setEditText("");
-
-            if (!app->buttonsWidget->nextButton->isEnabled()) {
-                fail("the project name box greyed Next on another page");
-            }
-
-            projectBox("comboProjName")->setEditText("mainwindow");
-            clickNext();
+    case CloseTypedForm:
+        if (closeAndRefuse(true, "Quit with a typed project did not ask")) {
             next();
         }
 
         break;
 
-    case ToConfirm:
-        if (app->currentTab == Confirm) {
-            closeAndRefuse(false, "");
-            next();
+    case StayInForm:
+        if (app->currentTab != NewProject || QFile::exists(spawned) || projectBox("comboProjName")->currentText() != "mainwindow") {
+            fail("Cancel did not keep the form, or New started a second program");
         }
 
-        break;
+        urlBox()->setPlainText("http://127.0.0.1:1/");
 
-    case CloseOnConfirm:
-        if (closeAndRefuse(true, "Quit on the confirm page did not ask")) {
-            clickBack();
-            next();
+        if (!app->settleProject() || app->currentTab != Options) {
+            fail("the form refused the project");
         }
 
-        break;
-
-    case BackToOptions:
-        if (app->currentTab == Options) {
-            clickBack();
-            next();
-        }
-
-        break;
-
-    case BackToProject:
-        if (app->currentTab == NewProject) {
-            if (QFile::exists(spawned)) {
-                fail("a second program started too early");
-            }
-
-            app->newProjAct->trigger();
-            next();
-        }
-
+        app->newProjAct->trigger();
+        next();
         break;
 
     case NewAfterProject:
         if (QFile::exists(spawned)) {
-            if (app->currentTab != NewProject) {
-                fail("New after a project was chosen left the page");
+            if (app->currentTab != Options) {
+                fail("New after a project was chosen left the form");
             }
 
-            clickNext();
-            next();
+            app->restartWizard();
+            QTimer::singleShot(0, app, &QWidget::close);
+            step = Quitting;
+            sinceStep.restart();
         } else if (sinceStep.elapsed() >= 10000) {
             fail("New after a project was chosen did not start a second program");
         }
 
         break;
 
-    case ToOptionsAgain:
-        if (app->currentTab == Options) {
-            QTimer::singleShot(0, app, &QWidget::close);
-            next();
-        }
-
-        break;
-
-    case CloseOnOptions:
+    case Quitting:
         if (question() != nullptr) {
-            fail("Quit on the URL page asked");
+            fail("Quit on the list asked");
         }
 
         break;
@@ -337,17 +264,6 @@ void checkWindow()
             fail("the window icon misses one of its sizes");
         }
     }
-
-    bool banner = false;
-
-    for (QLabel *label : app->widgets[Start]->findChildren<QLabel *>()) {
-        const QPixmap pix = label->pixmap();
-        banner = banner || (pix.deviceIndependentSize() == QSizeF(280, 70) && pix.devicePixelRatio() == app->devicePixelRatio());
-    }
-
-    if (!banner) {
-        fail("the welcome page has no 280x70 banner at the screen's pixel ratio");
-    }
 }
 }
 
@@ -377,15 +293,15 @@ int main(int argc, char **argv)
     QTimer timer;
 
     if (closeOnStart) {
-        step = CloseOnOptions; // the same check: the app must quit and never ask
+        step = Quitting; // the same check: the app must quit and never ask
         QTimer::singleShot(0, app, &QWidget::close);
         QObject::connect(&timer, &QTimer::timeout, &timer, [] {
             if (question() != nullptr) {
-                fail("Quit on the welcome page asked");
+                fail("Quit on the list asked");
             }
 
             if (sinceStep.elapsed() > 10000) {
-                fail("Quit on the welcome page did not quit");
+                fail("Quit on the list did not quit");
             }
         });
     } else {
@@ -397,7 +313,7 @@ int main(int argc, char **argv)
     timer.start(100);
     qapp.exec();
 
-    if (step != CloseOnOptions) {
+    if (step != Quitting) {
         fail("the app quit too early");
     }
 

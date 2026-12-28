@@ -3,7 +3,11 @@
 
 // The menus, the help links and the banner must act as WinHTTrack's do.
 
+#include <algorithm>
 #include <cstdio>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDir>
@@ -23,7 +27,6 @@
 #include "InsertUrlDialog.h"
 #include "OptionsDialog.h"
 #include "OptionsTab.h"
-#include "StartTab.h"
 
 static int failures = 0;
 static QStringList boxes;
@@ -92,13 +95,6 @@ int main(int argc, char **argv)
     expect(app->openProjAct->text() == "&Ouvrir..." && app->openProjAct->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_O),
            "Open keeps Ctrl+O");
 
-    // A cleared status tip gives back WinHTTrack's "Ready", in the user's language.
-    QStatusTipEvent tip("a tip");
-    QApplication::sendEvent(app, &tip);
-    expect(app->statusBar()->currentMessage() == "a tip", "the status bar shows a status tip");
-    QStatusTipEvent noTip(QString{});
-    QApplication::sendEvent(app, &noTip);
-    expect(app->statusBar()->currentMessage() == "Pret", "the status bar says Ready once the tip is gone");
     tr.loadTranslation(dir.filePath("none.txt"));
     app->translateActions();
 
@@ -154,37 +150,38 @@ int main(int argc, char **argv)
     const qsizetype del = file.indexOf(app->delProjAct);
     expect(del >= 0 && file.value(del + 1) == nullptr && file.value(del + 2) == app->browseAct, "a separator sits between Delete and Browse sites");
 
-    // The banners open www.httrack.com.
-    opened.clear();
-    click(static_cast<StartTab *>(app->widgets[0])->label);
-    expect(opened == QList<QUrl>() << QUrl("https://www.httrack.com"), "the welcome banner opens www.httrack.com");
+    // The mark in About opens www.httrack.com.
     AboutDialog *about = new AboutDialog(app);
     opened.clear();
     click(about->label_2);
-    expect(opened == QList<QUrl>() << QUrl("https://www.httrack.com"), "the About banner opens www.httrack.com");
-    expect(about->label->text().contains("Engine and interfaces: Xavier Roche<br>")
-           && about->label->text().contains("<br>Qt interface: Eduard Kalinowski and Xavier Roche"), "About credits the Qt interface");
-    expect(about->label->text().startsWith(QString("HTTraQt Website Copier v.") + HTTQTVERSION + "<br>"), "About names the program without Qt4/Qt5");
+    expect(opened == QList<QUrl>() << QUrl("https://www.httrack.com"), "the About mark opens www.httrack.com");
+    expect(about->label->text().contains("Engine and interfaces: Xavier Roche<br>"), "About credits the engine");
+
+    const auto says = [about](const QString & text) {
+        const QList<QLabel *> labels = about->findChildren<QLabel *>();
+        return std::any_of(labels.begin(), labels.end(), [&text](const QLabel * l) {
+            return l->text() == text;
+        });
+    };
+    expect(says("Qt interface: Eduard Kalinowski and Xavier Roche"), "About credits the Qt interface");
+    expect(says("HTTraQt Website Copier") && says(HTTQTVERSION), "About names the program and its version");
     expect(about->label->text().contains("<a href=\"https://www.httrack.com\">"), "About links to the https site");
     expect(about->label_3->text().endsWith("- Donate<br>- Make or correct translation"), "About lists Donate and translation apart");
     delete about;
 
     // WinHTTrack's texts, from catalog keys.
-    expect(static_cast<OptionsTab *>(app->widgets[2])->label05->text() == "URL list (.txt):", "the URL list label has no file filter");
     OptionsDialog *options = new OptionsDialog(app);
-    expect(options->buttonOk->text() == "OK", "the options dialog says OK");
+    expect(options->findChild<QPushButton *>("buttonOk")->text() == "OK", "the options dialog says OK");
     delete options;
     InsertUrlDialog *addUrl = new InsertUrlDialog(app);
-    expect(addUrl->label1226->text() == "Login:" && addUrl->label1227->text() == "Password:" && addUrl->label1->text() == "OK",
-           "the Add URL dialog says Login:, Password: and OK");
+    expect(addUrl->label1->text() == "OK" && addUrl->label2->text() == "Cancel", "the Add URL dialog says OK and Cancel");
+    addUrl->label1234->setText("www.a b.com");
+    addUrl->label1->click();
+    expect(addUrl->result() == 0 && !addUrl->findChild<QLabel *>("urlError")->isHidden(), "an address with a space shows the reason and keeps the dialog");
+    addUrl->label1234->setText("www.ab.com");
+    emit addUrl->label1234->textEdited("www.ab.com");
+    expect(addUrl->findChild<QLabel *>("urlError")->isHidden(), "the reason goes once the address changes");
     delete addUrl;
-    app->currentTab = 4;
-    app->buttonsWidget->onButtons(4);
-    expect(app->buttonsWidget->stopButton->text() == "Cancel", "the progress page says Cancel, as in WinHTTrack");
-    app->currentTab = 0;
-    app->buttonsWidget->onButtons(0);
-    expect(app->buttonsWidget->stopButton->text() == "Exit", "the start page still says Exit");
-
     // Say so when no browser opens.
     browserWorks = false;
     boxes.clear();

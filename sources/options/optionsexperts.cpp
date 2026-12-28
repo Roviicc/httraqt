@@ -46,6 +46,30 @@ optionsExperts::optionsExperts(QWidget* parent, Qt::WindowFlags fl)
     expertsForm::comboTypeCheck->setToolTip(this->dialog->translate(_TYPE_CHECK_TIP));
     expertsForm::comboTypeCheck->setProperty("helpTopic", "opt-type-check");
     setOneWordField(*expertsForm::editStripQuery, HTS_CDLMAXSIZE - 1);
+    arrange();
+}
+
+
+void optionsExperts::arrange()
+{
+    using F = Ui::expertsForm;
+    startRows();
+    Banner *warning = new Banner(this);
+    F::label1257->hide(); // the banner shows its text
+    warning->show(Banner::Warning, this->dialog->translate(_ONLY_EXPERTS), QString());
+    addBlock(warning);
+    newCard();
+    addRow(F::label1193, F::label1046, 280);
+    addRow(F::label1200, F::label1047, 280);
+    addRow(F::label1201, F::label1048, 280);
+    addRow(F::labelTypeCheck, F::comboTypeCheck, 280);
+    newCard();
+    addWideRow(F::label1202, F::label1049);
+    F::editStripQuery->setPlaceholderText(this->dialog->translate(_UI_NONE));
+    addRow(F::labelStripQuery, F::editStripQuery, 200);
+    newCard();
+    addSwitch(F::label1029);
+    addSwitch(F::label1021_2);
 }
 
 

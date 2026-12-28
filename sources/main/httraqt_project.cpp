@@ -34,24 +34,39 @@
 #include "includes/projectfiles.h"
 #include "includes/OptionsTab.h"
 #include "includes/ConfirmTab.h"
+#include "includes/FinalTab.h"
+#include "includes/MirrorsPage.h"
+#include "includes/droppedurls.h"
+#include "includes/uikit.h"
+#include "../options/includes/OptionsDialog.h"
+#include <QComboBox>
+#include <QTextEdit>
 
 
 QString HTTraQt::heldProjectDir() const
 {
-    return projectChosen ? currentProjectDir() : typedProjectDir;
+    const bool form = currentTab == NewProjPage || currentTab == OptionsPage || currentTab == ConfirmPage;
+    return windowBusy() || (form && projectChosen) ? currentProjectDir() : QString();
+}
+
+
+bool HTTraQt::windowBusy() const
+{
+    return mth != nullptr || currentTab == ProgressPage;
 }
 
 
 void HTTraQt::newProject()
 {
     // As in WinHTTrack, a window where no project name was chosen yet is reused.
-    if (heldProjectDir().isEmpty()) {
-        newProjTab()->clearEntry();
-        activatePage(0);
+    if (!heldProjectDir().isEmpty()) {
+        windowStarter({});
         return;
     }
 
-    windowStarter({});
+    resetForm();
+    activatePage(NewProjPage);
+    showProjectTitle();
 }
 
 
@@ -105,11 +120,13 @@ bool HTTraQt::openProjectPath(const QString &path)
         return windowStarter(QStringList(path));
     }
 
+    resetForm();
+    currentTab = ListPage;
     newProjTab()->showProject(*project);
     addToRecent(project->whtt());
-    activatePage(1);
-    activatePage(2);
-    return true;
+    activatePage(NewProjPage);
+    activatePage(OptionsPage);
+    return currentTab == OptionsPage;
 }
 
 
@@ -128,13 +145,24 @@ bool HTTraQt::takesProjectDrop(const QDropEvent *event) const
         }
     }
 
-    // The project, URL and progress pages have their own drop target in WinHTTrack.
-    if (currentTab != 1 && currentTab != 2 && currentTab != 4) {
+    // The form and the running mirror have their own drop target.
+    if (formOverlay->isVisible()) {
+        return false;
+    }
+
+    if (currentTab != ProgressPage || listShown) {
         return true;
     }
 
-    const QWidget *page = widgets[currentTab];
+    const QWidget *page = widgets[ProgressPage];
     return !page->rect().contains(page->mapFrom(this, event->position().toPoint()));
+}
+
+
+// The addresses that a drop on the list would start a project with.
+static QStringList listDrop(const QDropEvent *event)
+{
+    return droppedUrls(event->mimeData());
 }
 
 
@@ -148,15 +176,41 @@ void HTTraQt::dragMoveEvent(QDragMoveEvent *event)
 {
     if (takesProjectDrop(event)) {
         event->acceptProposedAction();
-    } else {
-        event->ignore();
+        return;
     }
+
+    const QStringList urls = currentTab == ListPage ? listDrop(event) : QStringList();
+
+    if (urls.isEmpty()) {
+        event->ignore();
+        return;
+    }
+
+    mirrorsPage()->showDrop(urls.first());
+    event->acceptProposedAction();
+}
+
+
+void HTTraQt::dragLeaveEvent(QDragLeaveEvent *event)
+{
+    mirrorsPage()->showDrop(QString());
+    QMainWindow::dragLeaveEvent(event);
 }
 
 
 void HTTraQt::dropEvent(QDropEvent *event)
 {
     if (!takesProjectDrop(event)) {
+        const QStringList urls = currentTab == ListPage ? listDrop(event) : QStringList();
+        mirrorsPage()->showDrop(QString());
+
+        if (!urls.isEmpty()) {
+            event->acceptProposedAction();
+            activateWindow();
+            newProject();
+            optionsTab()->appendUrls(urls);
+        }
+
         return;
     }
 
@@ -198,14 +252,14 @@ void HTTraQt::deleteProjectPath(const QString &path)
 
     const bool isOpen = QDir::cleanPath(project->dir()) == QDir::cleanPath(currentProjectDir());
 
-    if (isOpen && currentTab >= 2) {
+    if (isOpen && (windowBusy() || currentTab == OptionsPage || currentTab == ConfirmPage)) {
         MessageBox::exec(this, translate(_ERR), translate(_DELETEERR) + "\n" + QDir::toNativeSeparators(project->dir()), QMessageBox::Warning);
         return;
     }
 
     const QString shown = QDir::toNativeSeparators(isProjectDir(*project) ? project->dir() : project->whtt());
 
-    if (MessageBox::exec(this, translate(_QUEST), translate(_DELETECONF) + "\n" + shown, QMessageBox::Question) != QMessageBox::Yes) {
+    if (!MessageBox::ask(this, translate(_QUEST), translate(_DELETECONF) + "\n" + shown + "\n\n" + translate(_UI_DELETE_HELP), translate(_UI_DELETE), translate(_CANCEL), true)) {
         return;
     }
 
@@ -219,8 +273,135 @@ void HTTraQt::deleteProjectPath(const QString &path)
 
     rebuildRecentMenu();
 
-    if (currentTab == 1) {
-        activatePage(1);
+    if (isOpen && currentTab == FinalPage) {
+        restartWizard();
+    } else if (currentTab == NewProjPage) {
+        activatePage(NewProjPage);
+    } else {
+        refreshMirrors();
+    }
+}
+
+
+void HTTraQt::browseMirror(const QString &dir)
+{
+    const QString index = dir + "/index.html";
+
+    if (QFileInfo::exists(index)) {
+        openInBrowser(QUrl::fromLocalFile(index));
+        return;
+    }
+
+    QString text = translate(_NOINDEXFILE);
+    text.replace("%s", QDir::toNativeSeparators(dir));
+    MessageBox::exec(this, translate(_ERROR), text, QMessageBox::Warning);
+}
+
+
+void HTTraQt::showPastMirror(const QString &dir)
+{
+    resetForm();
+    currentWorkDir = QFileInfo(dir).absolutePath();
+    currentProject = QFileInfo(dir).fileName();
+    projectChosen = true;
+    showProjectTitle();
+    finalTab()->showPast(readMirror(dir));
+    currentTab = ListPage;
+    activatePage(FinalPage);
+}
+
+
+void HTTraQt::editSavedOptions(const QString &dir, int page)
+{
+    const QString project = currentProject;
+    const QString base = currentWorkDir;
+    currentWorkDir = QFileInfo(dir).absolutePath();
+    currentProject = QFileInfo(dir).fileName();
+    initOptions();
+    readSettings(false);
+    OptionsDialog dialog(this);
+    dialog.showPage(page);
+
+    if (dialog.exec() == QDialog::Accepted) {
+        writeSettings(false);
+    }
+
+    // The next project starts from the defaults again.
+    initOptions();
+    readSettings(true);
+    wizardOptionsDir.clear();
+    currentWorkDir = base;
+    currentProject = project;
+    refreshMirrors();
+}
+
+
+void HTTraQt::mirrorAction(int action, const QString &dir)
+{
+    const bool running = windowBusy() && QDir::cleanPath(dir) == QDir::cleanPath(currentProjectDir());
+
+    switch (action) {
+        case MirrorsPage::Show: {
+            if (running) {
+                showRunning();
+                return;
+            }
+
+            const MirrorInfo mirror = readMirror(dir);
+
+            if (!windowBusy() && mirror.lastRun.isValid()) {
+                showPastMirror(dir);
+            } else {
+                openProjectPath(dir);
+            }
+
+            return;
+        }
+
+        case MirrorsPage::Continue:
+        case MirrorsPage::Update: {
+            const bool ran = hasMirrorCache(dir) || hasMirrorCache(dir, "old");
+            const bool here = !windowBusy();
+
+            // With nothing to update, the form opens for the missing part. Another window shows it too.
+            if (openProjectPath(dir) && here && ran && optionsTab()->hasAddresses()) {
+                optionsTab()->comboAction->setCurrentIndex(action == MirrorsPage::Continue ? LAST_ACTION - 1 : LAST_ACTION);
+                startForm();
+            }
+
+            return;
+        }
+
+        case MirrorsPage::Browse:
+            browseMirror(dir);
+            return;
+
+        case MirrorsPage::OpenFolder:
+            openInBrowser(QUrl::fromLocalFile(dir));
+            return;
+
+        case MirrorsPage::ModifyOptions:
+        case MirrorsPage::ChangeLimits:
+            if (running) {
+                modifyOptions();
+            } else if (windowBusy()) {
+                openProjectPath(dir); // in a window of its own, because this one holds the running mirror's options
+            } else {
+                editSavedOptions(dir, action == MirrorsPage::ChangeLimits ? OptionsDialog::LimitsPage : 0);
+            }
+
+            return;
+
+        case MirrorsPage::ViewLog:
+            showLogWindow(false, dir);
+            return;
+
+        case MirrorsPage::Delete:
+            deleteProjectPath(dir);
+            return;
+
+        default:
+            return;
     }
 }
 
@@ -250,23 +431,33 @@ void HTTraQt::showProjectTitle()
 }
 
 
-void HTTraQt::restartWizard()
+void HTTraQt::resetForm()
 {
+    OptionsTab *form = optionsTab();
     newProjTab()->clearEntry();
-    optionsTab()->comboAction->setCurrentIndex(0);
-    confirmTab()->radioStart->setChecked(true);
+    form->textEdit->clear();
+    form->setUrlListFile(QString());
+    form->showLoginCookies(0);
+    form->banner->hide();
+    form->checkAddresses();
+    form->comboAction->setCurrentIndex(0);
     confirmTab()->clearSchedule();
 
     wizardRestarted = true;
     projectChosen = false;
-    typedProjectDir.clear();
     wizardOptionsDir.clear();
     actionProject.clear();
     optionsFromProject = urlPageFromProject = false;
     initOptions();
     readSettings(true);
+    form->updateOptionCount();
+}
 
-    activatePage(0);
+
+void HTTraQt::restartWizard()
+{
+    resetForm();
+    activatePage(ListPage);
     showProjectTitle();
 }
 
@@ -330,23 +521,6 @@ void HTTraQt::browseSites()
     const QString base = currentTab == 1 ? newProjTab()->editBasePath->text() : currentWorkDir;
     const QString top = browseIndex(base);
     openInBrowser(QUrl::fromLocalFile(top.isEmpty() ? base : top));
-}
-
-
-void HTTraQt::openTreeItem(const QModelIndex &index)
-{
-    // fileInfo() can return "//tmp/x", which makes the URL file://tmp/x with "tmp" as the host.
-    const QFileInfo info(dModel.filePath(index));
-
-    if (!info.isFile()) {
-        return;
-    }
-
-    if (info.suffix().compare("whtt", Qt::CaseInsensitive) == 0) {
-        openProjectPath(info.filePath());
-    } else {
-        openInBrowser(QUrl::fromLocalFile(info.filePath()));
-    }
 }
 
 

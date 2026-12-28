@@ -1,33 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-#include <httrack-library.h>
-#include <htsopt.h>
+#include <cmath>
+#include <iterator>
+#include <QLocale>
+#include <QStringList>
 #include "includes/progresstext.h"
 #include "includes/translator.h"
 
 QString byteCountText(qint64 bytes)
 {
-    strc_int2bytes2 text;
-    return QString::fromLatin1(int2bytes(&text, static_cast<LLint>(bytes)));
+    static constexpr const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB", "PiB"};
+    QLocale locale;
+    locale.setNumberOptions(QLocale::OmitGroupSeparator);
+    double value = static_cast<double>(bytes);
+    size_t unit = 0;
+
+    while (value >= 1024 && unit + 1 < std::size(units)) {
+        value /= 1024;
+        unit++;
+    }
+
+    // Truncated, so that a file never seems complete before it is.
+    return (unit == 0 ? QString::number(bytes) : locale.toString(std::floor(value * 10) / 10, 'f', 1)) + " " + units[unit];
 }
 
 QString elapsedTimeText(int seconds)
 {
-    if (seconds <= 0) {
-        return QString::number(seconds);
+    const int parts[] = {seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60, seconds % 60};
+    static constexpr const char *units[] = {" d", " h", " min", " s"};
+    QStringList text;
+
+    for (size_t i = 0; i < std::size(parts); i++) {
+        if (parts[i] > 0 || !text.isEmpty()) {
+            text << QString::number(parts[i]) + units[i];
+        }
     }
 
-    char st[32];
-    qsec2str_sized(st, sizeof(st), static_cast<TStamp>(seconds));
-    return QString::fromLatin1(st);
+    // Two parts are enough to read: the seconds do not matter after an hour.
+    return text.isEmpty() ? QString("0 s") : text.mid(0, 2).join(' ');
 }
 
-QString transferRateText(long current, long average)
+QString byteRateText(long rate)
 {
-    strc_int2bytes2 currentText, averageText;
-    return QString::fromLatin1(int2bytessec(&currentText, current)) + " ("
-           + QString::fromLatin1(int2bytessec(&averageText, average)) + ")";
+    return byteCountText(rate) + "/s";
 }
 
 QString statusText(bool stopping, bool paused, bool blinkOn, bool parsing, int phase, const QString &shown)

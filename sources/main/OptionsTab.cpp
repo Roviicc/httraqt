@@ -20,6 +20,11 @@
 
 #include <iterator>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
+#include <QRegularExpression>
+#include <QTextBlock>
+#include <QTextEdit>
 #include <QVBoxLayout>
 #include <QApplication>
 #include <QClipboard>
@@ -35,6 +40,9 @@
 
 #include "includes/httraqt.h"
 #include "includes/OptionsTab.h"
+#include "includes/ConfirmTab.h"
+#include "includes/NewProjTab.h"
+#include "includes/uikit.h"
 #include "../options/includes/OptionsDialog.h"
 #include "includes/InsertUrlDialog.h"
 #include "includes/loginbackend.h"
@@ -51,24 +59,119 @@ class InsertUrlDialog;
 int OptionsTab::hl01[] = { _MOD00, _MOD01, _MOD02, _MOD03, _MOD04, _MOD06, _MOD05};
 
 OptionsTab::OptionsTab(QWidget *parent, Qt::WindowFlags fl)
-    : QWidget(parent, fl), loginButton(nullptr)
+    : QWidget(parent, fl)
 {
-    setupUi(this);
-
     this->mainWindow = static_cast<HTTraQt*>(parent);
+    setObjectName("OptionsTab");
+
+    banner = new Banner(this);
+    banner->setObjectName("existingBanner");
+    banner->hide();
+    label03 = makeLabel(this, Theme::BodyStrong);
+    textEdit = new QTextEdit(this);
+    label03_2 = makeLabel(this, Theme::Small, Theme::TextSecondary, true);
+    label1286 = new QLabel(this);
+    label1286->hide();
+    label04 = makeButton(this);
+    label05_2 = makeButton(this);
+    label12 = makeButton(this);
+    loginButton = makeButton(this);
+    label02 = makeLabel(this, Theme::BodyStrong);
+    comboAction = new QComboBox(this);
+    label01 = makeButton(this);
+    label02->setBuddy(comboAction);
+    label03->setBuddy(textEdit);
+
+    const QList<QPair<QWidget *, const char *> > names = {{label03, "label03"}, {textEdit, "textEdit"}, {label03_2, "label03_2"}, {label1286, "label1286"},
+        {label04, "label04"}, {label05_2, "label05_2"}, {label12, "label12"}, {loginButton, "loginButton"}, {label02, "label02"},
+        {comboAction, "comboAction"}, {label01, "label01"}
+    };
+
+    for (const QPair<QWidget *, const char *> &n : names) {
+        n.first->setObjectName(n.second);
+    }
+
+    textEdit->setAcceptRichText(false);
+    textEdit->setTabChangesFocus(true);
+    textEdit->document()->setDocumentMargin(8);
+    Theme::setType(textEdit, Theme::Mono);
+    comboAction->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    comboAction->setMinimumContentsLength(8);
+    comboAction->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    QVBoxLayout *column = new QVBoxLayout(this);
+    column->setContentsMargins(24, 0, 24, 0);
+    column->setSpacing(6);
+    column->addWidget(banner);
+    column->addSpacing(2);
+    column->addWidget(label03);
+    column->addWidget(textEdit, 1);
+    column->addWidget(label03_2);
+    QWidget *buttons = new QWidget(this);
+    FlowLayout *flow = new FlowLayout(buttons, 8);
+
+    for (QPushButton *b : {label04, label05_2, label12, loginButton}) {
+        flow->addWidget(b);
+    }
+
+    listChip = new Chip(buttons, "file");
+    listChip->setObjectName("listChip");
+    loginChip = new Chip(buttons, "user");
+    loginChip->setObjectName("loginChip");
+    flow->addWidget(listChip);
+    flow->addWidget(loginChip);
+    listChip->hide();
+    loginChip->hide();
+    column->addWidget(buttons);
+    column->addSpacing(10);
+
+    // The project's fields and the start time have their own classes, but one page shows them all.
+    column->addWidget(mainWindow->newProjTab());
+    QWidget *action = new QWidget(this);
+    QVBoxLayout *actionColumn = new QVBoxLayout(action);
+    actionColumn->setContentsMargins(0, 0, 0, 0);
+    actionColumn->setSpacing(6);
+    actionColumn->addWidget(label02);
+    actionColumn->addWidget(comboAction);
+    mainWindow->newProjTab()->setActionField(action);
+    column->addSpacing(10);
+
+    RowCard *card = new RowCard(this);
+    card->setFill(Theme::Raised, Theme::Line);
+    optionsRow = new SettingRow(card);
+    optionsRow->nameLabel()->setObjectName("label06");
+    optionsRow->setControl(label01);
+    card->addRow(optionsRow);
+    mainWindow->confirmTab()->addRows(card);
+    column->addWidget(card);
 
     comb01 = LISTDEF_10;
 
     comboAction->insertItems(0, translatedList(comb01));
 
     comboAction->setCurrentIndex(0);
-    label03_2->setText(translate(hl01[0]));
 
     connect(label01, &QPushButton::clicked, this, &OptionsTab::onSetOptions);
     connect(label04, &QPushButton::clicked, this, &OptionsTab::onAddURL);
     connect(label05_2, &QPushButton::clicked, this, &OptionsTab::onGetClipboard);
     connect(label12, &QPushButton::clicked, this, &OptionsTab::onURLList);
     connect(comboAction, &QComboBox::currentIndexChanged, this, &OptionsTab::showHelp);
+    connect(textEdit, &QTextEdit::textChanged, this, [this] {
+        // A line is judged once the user is done with it, but a mark goes as soon as the line is right.
+        if (!textEdit->extraSelections().isEmpty()) {
+            checkAddresses();
+        }
+
+        emit edited();
+    });
+    connect(listChip, &Chip::removeClicked, this, [this] {
+        setUrlListFile(QString());
+        emit edited();
+    });
+    connect(loginChip, &Chip::removeClicked, this, [this] {
+        mainWindow->forgetProjectLogin(mainWindow->currentProjectDir());
+        showLoginCookies(0);
+    });
 
     const std::function<void(const QStringList &)> addUrls = [this](const QStringList & urls) {
         appendUrls(urls);
@@ -79,19 +182,11 @@ OptionsTab::OptionsTab(QWidget *parent, Qt::WindowFlags fl)
     installEventFilter(new UrlDropFilter(this, UrlDropFilter::FilesLinksAndText, addUrls));
     setAcceptDrops(true);
 
-    loginButton = new QPushButton(this);
-    loginButton->setObjectName("loginButton");
-    loginButton->setMinimumSize(150, 25);
-    // As in WinHTTrack, the button sits under the URL box, on its right.
-    QVBoxLayout *urlColumn = new QVBoxLayout;
-    gridLayout_2->removeWidget(textEdit);
-    urlColumn->addWidget(textEdit);
-    urlColumn->addWidget(loginButton, 0, Qt::AlignRight);
-    gridLayout_2->addLayout(urlColumn, 3, 0);
     connect(loginButton, &QPushButton::clicked, this, [this]() {
         browserLogin();
     });
     updateLoginButton();
+    showHelp();
 }
 
 
@@ -108,10 +203,8 @@ void OptionsTab::changeEvent(QEvent *event)
 void OptionsTab::fitUrlBoxMinimum()
 {
     const int margins = 2 * (textEdit->frameWidth() + qCeil(textEdit->document()->documentMargin()));
-    const int oneLine = textEdit->fontMetrics().lineSpacing() + margins;
-    textEdit->setMinimumHeight(oneLine);
-    // The box's own size hint is ignored, so the row carries its minimum into the page's hint.
-    gridLayout_2->setRowMinimumHeight(3, oneLine);
+    const int lines = textEdit->fontMetrics().lineSpacing() * 4 + margins;
+    textEdit->setFixedHeight(qMax(Theme::scaled(88), lines));
 }
 
 
@@ -186,23 +279,128 @@ void OptionsTab::translateTab()
     label05_2->setText(translate(_GETCLIPBOARD));
 
     label01->setText(translate(_SET_OPT));
-    label02->setText(translate(_ACTION));
+    label02->setText(QString(translate(_ACTION)).remove(':'));
     label03->setText(translate(_WEB_ADDR));
     label04->setText(translate(_ADD_URL));
-    label05->setText(translate(_URLLIST_LABEL) + ":");
-    label06->setText(translate(_PREFS_OPT));
+    optionsRow->nameLabel()->setText(QString(translate(_PREFS_OPT)).remove(':'));
+    label12->setText(translate(_URLLIST_LABEL));
     label12->setToolTip(translate(_URL_FILE_TIP));
     label01->setToolTip(translate(_SET_OPT_TIP));
     comboAction->setToolTip(translate(_ACTION_TIP));
     label04->setToolTip(translate(_ADD_URL_TIP));
     textEdit->setToolTip(translate(_WEB_ADDR_TIP));
+    textEdit->setPlaceholderText("https://");
+    loginButton->setText(translate(_LOGIN_BROWSER));
+    updateLoginButton();
+    updateOptionCount();
+    updateChips();
+    showHelp();
+}
 
-    if (loginButton) {
-        loginButton->setText(translate(_LOGIN_BROWSER));
-        updateLoginButton();
+
+void OptionsTab::updateOptionCount()
+{
+    const int changed = OptionsDialog::changedOptions(mainWindow->uiAcceptLanguage());
+    optionsRow->setHelp(changed == 0 ? translate(_UI_DEFAULT_OPTIONS) : changed == 1 ? translate(_UI_CHANGED_ONE)
+                        : translate(_UI_CHANGED_OPTIONS).arg(changed));
+}
+
+
+void OptionsTab::setUrlListFile(const QString &path)
+{
+    label1286->setText(path);
+    updateChips();
+}
+
+
+void OptionsTab::updateChips()
+{
+    const QString list = urlListFile();
+    listChip->setVisible(!list.isEmpty());
+
+    if (!list.isEmpty()) {
+        listChip->setText(QFileInfo(list).fileName(), list, translate(_UI_REMOVE));
     }
 
-    showHelp();
+    loginChip->setVisible(loginCookies > 0);
+
+    if (loginCookies > 0) {
+        loginChip->setText(translate(_LOGIN_COOKIES).section('.', 0, 0).replace("%d", QString::number(loginCookies)), QString(), translate(_LOGIN_CLEAR));
+    }
+}
+
+
+void OptionsTab::showLoginCookies(int cookies)
+{
+    loginCookies = cookies;
+    updateChips();
+}
+
+
+bool OptionsTab::hasAddresses() const
+{
+    return !urlListFile().isEmpty() || !textEdit->toPlainText().trimmed().isEmpty();
+}
+
+
+// Is @p line surely no address? The engine takes bare hosts, host:port and file names, so only a broken scheme counts.
+static bool isBrokenAddress(const QString &line)
+{
+    static const QRegularExpression scheme("^([A-Za-z][A-Za-z0-9+.-]*):(/+)");
+    const QString word = line.trimmed().section(' ', 0, 0);
+
+    if (word.isEmpty() || word.startsWith('+') || word.startsWith('-') || word.startsWith('#')) {
+        return false;
+    }
+
+    const QRegularExpressionMatch m = scheme.match(word);
+
+    if (!m.hasMatch()) {
+        return word.contains(' ');
+    }
+
+    const QString name = m.captured(1).toLower();
+
+    if (name == "file") {
+        return false;
+    }
+
+    return !QStringList({"http", "https", "ftp"}).contains(name) || m.capturedLength(2) < 2;
+}
+
+
+int OptionsTab::checkAddresses()
+{
+    QList<QTextEdit::ExtraSelection> marks;
+    int first = 0;
+
+    for (QTextBlock line = textEdit->document()->begin(); line.isValid(); line = line.next()) {
+        if (!isBrokenAddress(line.text())) {
+            continue;
+        }
+
+        QTextEdit::ExtraSelection mark;
+        mark.cursor = QTextCursor(line);
+        mark.cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        mark.format.setForeground(Theme::color(Theme::Danger));
+        marks << mark;
+
+        if (first == 0) {
+            first = line.blockNumber() + 1;
+        }
+    }
+
+    textEdit->setExtraSelections(marks);
+    setFieldError(textEdit, first > 0);
+
+    if (first > 0) {
+        Theme::setTone(label03_2, Theme::Danger);
+        label03_2->setText(translate(_UI_BAD_LINE).arg(first));
+    } else {
+        showHelp();
+    }
+
+    return first;
 }
 
 
@@ -245,6 +443,11 @@ void OptionsTab::browserLogin()
         return;
     }
 
+    // The login belongs to a project folder, so the project needs its name first.
+    if (!mainWindow->settleProject()) {
+        return;
+    }
+
     // An address kept by an earlier login carries the bundle suffix as its fragment.
     start.setFragment(QString());
     int unused = 0;
@@ -273,6 +476,7 @@ void OptionsTab::browserLogin()
         if (r.cookies > 0) {
             b.name = r.name;
             mainWindow->holdLogin(b);
+            showLoginCookies(r.cookies);
 
             int from = 0;
             int to = 0;
@@ -308,9 +512,10 @@ void OptionsTab::showHelp()
         return;
     }
 
-    int origHelpID = hl01[pos];
-    QString translated = (translate(origHelpID));
-    label03_2->setText(translated);
+    // The action box names the mode already, so only the advice below the title is shown.
+    const QString advice = translate(hl01[pos]);
+    label03_2->setText(advice.contains("\n\n") ? advice.section("\n\n", 1).replace('\n', ' ').trimmed() : advice);
+    Theme::setTone(label03_2, Theme::TextSecondary);
 }
 
 
@@ -321,7 +526,8 @@ void OptionsTab::onURLList()
 
     // The engine reads the file itself (-%L), so its addresses stay out of the box.
     if (!name.isEmpty()) {
-        label1286->setText(name);
+        setUrlListFile(name);
+        emit edited();
     }
 }
 
@@ -330,6 +536,7 @@ void OptionsTab::onSetOptions()
 {
     OptionsDialog oDia(mainWindow);
     oDia.exec();
+    updateOptionCount();
 }
 
 

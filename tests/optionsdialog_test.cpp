@@ -49,6 +49,8 @@
 #include "projectfiles.h"
 #include "resourcedirs.h"
 #include "systemproxy.h"
+#include "Sidebar.h"
+#include "optionspage.h"
 
 static int failures = 0;
 
@@ -112,7 +114,7 @@ static void dropOnUrlPage(HTTraQt *app)
 {
     OptionsTab *tab = static_cast<OptionsTab *>(app->widgets[2]);
     tab->textEdit->setPlainText("http://kept.test/");
-    QWidget *target = tab->label02;
+    QWidget *target = tab->label03;
 
     while (target != nullptr && !target->acceptDrops()) { // as the window picks the drop target
         target = target->parentWidget();
@@ -263,7 +265,7 @@ static void dropOnWindow(HTTraQt *app)
 
     app->restartWizard();
     QString shown = dropFiles(app, app->widgets[0], {b + "/one.whtt"}, &taken);
-    expect(taken && shown.isEmpty() && app->currentTab == 2 && app->currentProject == "one" && started.isEmpty(), "a .whtt dropped on the welcome page opens",
+    expect(taken && shown.isEmpty() && app->currentTab == 2 && app->currentProject == "one" && started.isEmpty(), "a .whtt dropped on the list opens",
            QString::number(app->currentTab) + " " + app->currentProject + " " + shown);
     const QStringList recent = userSettings().value("RecentProjects").toStringList();
     expect(!recent.isEmpty() && recent.first() == QDir::cleanPath(b + "/one.whtt"), "a dropped project is listed first", recent.join(" "));
@@ -284,9 +286,14 @@ static void dropOnWindow(HTTraQt *app)
            shown + " " + QString::number(app->currentTab));
 
     shown = dropFiles(app, app->widgets[0], {"https://example.com/one.whtt"}, &taken);
-    expect(!taken && app->currentTab == 0, "a dropped web address is refused");
+    expect(taken && app->currentTab == 1 && app->findChild<OptionsTab *>()->textEdit->toPlainText().contains("https://example.com/one.whtt"),
+           "a dropped web address opens the form with it", app->findChild<OptionsTab *>()->textEdit->toPlainText());
+    app->restartWizard();
 
     // The URL page keeps its own drops, as in WinHTTrack.
+    app->currentWorkDir = b;
+    app->activatePage(1);
+    app->newProjTab()->showProject("two");
     app->activatePage(2);
     OptionsTab *urls = static_cast<OptionsTab *>(app->widgets[2]);
     urls->textEdit->clear();
@@ -295,28 +302,20 @@ static void dropOnWindow(HTTraQt *app)
     expect(taken && urls->textEdit->toPlainText().contains("one.whtt") && app->currentProject == before && app->currentTab == 2 && started.isEmpty(),
            "a .whtt dropped on the URL box is added as a URL", urls->textEdit->toPlainText() + " " + app->currentProject);
     urls->textEdit->clear();
-    shown = dropFiles(app, urls->label02, {b + "/one.whtt"}, &taken, app);
+    shown = dropFiles(app, urls->label03, {b + "/one.whtt"}, &taken, app);
     expect(!taken && app->currentProject == before && app->currentTab == 2 && started.isEmpty(), "the window refuses a drop on the URL page",
            app->currentProject + " " + QString::number(started.size()));
     app->restartWizard();
 
-    // During a mirror, the progress page keeps drops for its URLs and the tree opens a new window.
+    // During a mirror, the running page keeps drops for its addresses.
     app->currentTab = 4;
-    app->widgets[0]->hide();
-    app->widgets[4]->show();
-    shown = dropFiles(app, app->widgets[4], {b + "/one.whtt"}, &taken);
-    expect(!taken && started.isEmpty(), "a .whtt dropped on the progress page is refused");
-    app->projectChosen = true;
-    shown = dropFiles(app, app->findChild<QTreeView *>("dirView"), {b + "/one.whtt"}, &taken);
-    expect(taken && started == QList<QStringList>({{b + "/one.whtt"}}), "a .whtt dropped on the tree during a mirror opens a new window",
-           QString::number(started.size()));
-    started.clear();
-    app->widgets[4]->hide();
+    shown = dropFiles(app, app->widgets[4], {b + "/one.whtt"}, &taken, app->widgets[4]);
+    expect(!taken && started.isEmpty(), "a .whtt dropped on the running mirror is refused");
     app->restartWizard();
     app->hide();
 }
 
-// Do New and Open start a new window once Back left the project page with a name, as in WinHTTrack?
+// Do New and Open start a new window once the form holds a project?
 static void typedNameHeld(HTTraQt *app)
 {
     QTemporaryDir base;
@@ -326,28 +325,27 @@ static void typedNameHeld(HTTraQt *app)
     QComboBox *name = app->widgets[1]->findChild<QComboBox *>("comboProjName");
 
     app->restartWizard();
-    app->activatePage(1);
+    newAct->trigger();
     app->widgets[1]->findChild<QLineEdit *>("editBasePath")->setText(b);
     name->setEditText("typed");
     newAct->trigger();
-    expect(started.isEmpty() && app->currentTab == 0, "New on the project page still reuses the window");
+    expect(started.isEmpty() && app->currentTab == 1 && name->currentText().isEmpty(), "New over a name only typed empties the form");
 
-    app->activatePage(1);
+    app->widgets[1]->findChild<QLineEdit *>("editBasePath")->setText(b);
     name->setEditText("typed");
-    app->buttonsWidget->onBack();
+    expect(app->settleProject(), "the form takes the typed project");
     newAct->trigger();
-    expect(started == QList<QStringList>({{}}), "New after Back with a typed name starts a new window", QString::number(started.size()));
+    expect(started == QList<QStringList>({{}}) && app->currentTab == 2, "New over a chosen project starts a new window", QString::number(started.size()));
     started.clear();
 
-    expect(app->openProjectPath(b + "/other.whtt") && started == QList<QStringList>({{b + "/other.whtt"}}) && app->currentTab == 0,
-           "Open after Back with a typed name starts a new window", QString::number(started.size()));
+    expect(app->openProjectPath(b + "/other.whtt") && started == QList<QStringList>({{b + "/other.whtt"}}) && app->currentTab == 2,
+           "Open over a chosen project starts a new window", QString::number(started.size()));
     started.clear();
 
-    app->activatePage(1);
-    name->setEditText("");
-    app->buttonsWidget->onBack();
+    app->buttonsWidget->onStop();
+    expect(app->currentTab == 0, "Cancel goes back to the list");
     newAct->trigger();
-    expect(started.isEmpty(), "New after Back with no name reuses the window");
+    expect(started.isEmpty() && app->currentTab == 1, "New after Cancel reuses the window");
     app->restartWizard();
 }
 
@@ -357,33 +355,13 @@ static bool opens(const QTextBrowser &desktop, const QString &path)
     return desktop.source() == QUrl::fromLocalFile(path);
 }
 
-// Does a double-click in the tree open a .whtt as a project, put it in the recent projects, and open any other file on the desktop?
-static void treeDoubleClick(HTTraQt *app)
+// Does an opened project go first in the recent projects, once, in a list of 4, whatever the case of its suffix?
+static void recentProjects(HTTraQt *app)
 {
     QTemporaryDir base;
-    const QString notes = base.path() + "/notes.txt";
     const QString whtt = base.path() + "/site.WHTT";
     const QString recentWhtt = QDir::cleanPath(base.path() + "/site.whtt"); // the name the open saves
-    expect(QDir().mkpath(base.path() + "/site/hts-cache") && writeText(notes) && writeText(whtt) && writeText(recentWhtt),
-           "tree files", base.path());
-
-    QTextBrowser desktop;
-    QDesktopServices::setUrlHandler("file", &desktop, "setSource");
-    app->activatePage(0); // the start page
-    QTimer noModal; // a wrongly opened file shows a modal box, which would hang the test
-    QObject::connect(&noModal, &QTimer::timeout, &noModal, [] {
-        if (QDialog *box = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
-            expect(false, "no modal box from a double-click", box->windowTitle());
-            box->done(0);
-        }
-    });
-    noModal.start(100);
-
-    emit app->dirView->doubleClicked(app->dModel.index(base.path() + "/site"));
-    expect(desktop.source().isEmpty() && app->currentTab == 0, "a folder opens nothing", desktop.source().toString());
-
-    emit app->dirView->doubleClicked(app->dModel.index(notes));
-    expect(opens(desktop, notes), "a file opens on the desktop", desktop.source().toString());
+    expect(makeProject(base.path(), "site") && writeText(whtt), "a project with an upper-case suffix", base.path());
 
     QStringList seeded; // five entries, so the cap of 4 shows; the project sits second, so a duplicate shows
     for (const char *name : {"a", "site", "b", "c", "d"}) {
@@ -391,34 +369,13 @@ static void treeDoubleClick(HTTraQt *app)
         expect(writeText(seeded.last()), "recent file", seeded.last());
     }
     userSettings().setValue("RecentProjects", seeded);
-    emit app->dirView->doubleClicked(app->dModel.index(whtt));
-    expect(app->currentTab == 2 && app->currentProject == "site", "a .WHTT opens its project",
+    app->restartWizard();
+    expect(app->openProjectPath(whtt) && app->currentTab == 2 && app->currentProject == "site", "a .WHTT opens its project",
            QString::number(app->currentTab) + " " + app->currentProject);
-    expect(opens(desktop, notes), "a .whtt is not sent to the desktop", desktop.source().toString());
     const QStringList recent = userSettings().value("RecentProjects").toStringList();
     expect(recent == QStringList({recentWhtt, seeded[0], seeded[2], seeded[3]}),
-           "a project opened from the tree goes first in the recent projects, once, in a list of 4", recent.join(" "));
-
-    // WinHTTrack says "Cannot open" when no program opens the file.
-    noModal.stop();
-    QStringList shown;
-    QTimer answer;
-    QObject::connect(&answer, &QTimer::timeout, &answer, [&shown] {
-        if (QMessageBox *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-            shown << box->text();
-            box->accept();
-        }
-    });
-    answer.start(50);
-    app->urlOpener = [](const QUrl &) {
-        return false;
-    };
-    emit app->dirView->doubleClicked(app->dModel.index(notes));
-    app->urlOpener = QDesktopServices::openUrl;
-    expect(shown == QStringList(app->translate(_NOBROWSER).arg(QDir::toNativeSeparators(notes))),
-           "a file that does not open says so", shown.join(" "));
-
-    QDesktopServices::unsetUrlHandler("file");
+           "an opened project goes first in the recent projects, once, in a list of 4", recent.join(" "));
+    app->restartWizard();
 }
 
 // Does Browse after a mirror open the base folder's index, or the folder when it has none, as WinHTTrack does?
@@ -433,7 +390,9 @@ static void browseProject(HTTraQt *app)
     app->currentWorkDir = base.path();
     app->currentProject = "site";
     for (int page : {0, 1, 2, 3, 5}) {
-        if (page == 3) { // the confirm page needs an address, which page 2 reloads from the project
+        if (page == 2) { // a restarted form has no name
+            app->newProjTab()->comboProjName->setEditText("site");
+        } else if (page == 3) { // the confirm page needs an address, which page 2 reloads from the project
             app->findChild<OptionsTab *>()->textEdit->setPlainText("http://example.com/");
         }
 
@@ -565,26 +524,23 @@ static void projectNameInfo(HTTraQt *app)
     app->SetProfile("CurrentUrl", QString()); // selecting only shows, so this still holds a's
 
     QLineEdit *name = tab->comboProjName->lineEdit();
-    const QString projName = cTranslator::translate(_PROJNAME);
     type(name, "a");
-    expect(tab->label03->text() == "http://a.test/" && tab->comboProjCat->currentText() == "News" && tab->label01->text() == projName,
-           "a typed project name shows its URL and category", tab->label03->text());
+    expect(tab->comboProjCat->currentText() == "News" && tab->namesSavedProject() && tab->label03->isHidden(),
+           "a typed project name shows its category", tab->comboProjCat->currentText());
     QString url;
     app->GetProfile("CurrentUrl", url);
     expect(app->currentProject == "b" && url.isEmpty(), "typing does not load the project's options", app->currentProject + " " + url);
 
     type(name, "new");
-    expect(tab->label03->text() == cTranslator::translate(_NEWPROJECT) && tab->label01->text() == cTranslator::translate(_NEWPROJNAME),
-           "a typed new name shows the new project label", tab->label03->text());
+    expect(!tab->namesSavedProject(), "a typed new name is no saved project", name->text());
     type(name, "a.");
-    expect(tab->label03->text() == "http://a.test/" && tab->label01->text() == projName, "\"a.\" shows project a, which Next opens",
-           tab->label03->text());
+    expect(tab->namesSavedProject() && tab->comboProjCat->currentText() == "News", "\"a.\" shows project a, which Start opens", tab->comboProjCat->currentText());
 
     name->selectAll();
     QKeyEvent erase(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
     QCoreApplication::sendEvent(name, &erase);
-    expect(name->text().isEmpty() && tab->label03->text() == cTranslator::translate(_TYPENEWPROJ) && tab->label01->text() == projName,
-           "an emptied name asks for one", tab->label03->text());
+    expect(name->text().isEmpty() && name->placeholderText() == cTranslator::translate(_PROJNAME_TIP) && !tab->namesSavedProject(),
+           "an emptied name asks for one", name->placeholderText());
 
     app->activatePage(0); // the start page
 }
@@ -634,6 +590,7 @@ static void chosenCategory(HTTraQt *app)
     app->activatePage(1); // the project page
     NewProjTab *tab = static_cast<NewProjTab *>(app->widgets[1]);
     QComboBox *combo = tab->comboProjCat;
+    tab->showProject("a");
 
     QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
     QCoreApplication::sendEvent(combo, &down);
@@ -701,6 +658,18 @@ static void keepWarning(QtMsgType type, const QMessageLogContext &, const QStrin
     }
 }
 
+// The error a refused value shows on the row of its field, or nothing.
+static QString shownError(const QWidget *field)
+{
+    for (const QWidget *w = field; w != nullptr; w = w->parentWidget()) {
+        if (const OptionRow *row = qobject_cast<const OptionRow *>(w)) {
+            return row->helpLabel()->property("error").toBool() ? row->helpLabel()->text() : QString();
+        }
+    }
+
+    return QString();
+}
+
 // Does OK refuse a Host aliases box of 1024 UTF-8 bytes or more, keeping its text, as WinHTTrack refuses 1024 characters?
 static void hostAliasCap(HTTraQt *app)
 {
@@ -738,8 +707,8 @@ static void hostAliasCap(HTTraQt *app)
         const QString what = QString("%1 bytes").arg(c.text.toUtf8().size());
 
         if (c.refused) {
-            expect(boxes == QStringList{cTranslator::translate(_HOST_ALIAS_LONG)} && d.isVisible() && box->isVisible() && d.focusWidget() == box && box->toPlainText() == c.text,
-                   "OK refuses an alias box of " + what, boxes.join(" | "));
+            expect(boxes.isEmpty() && shownError(box) == cTranslator::translate(_HOST_ALIAS_LONG) && d.isVisible() && box->isVisible() && d.focusWidget() == box && box->toPlainText() == c.text,
+                   "OK refuses an alias box of " + what, shownError(box) + " | " + boxes.join(" | "));
         } else {
             expect(boxes.isEmpty() && !d.isVisible() && cOptions::prOptions["HostAlias"].toString() == c.text, "OK takes an alias box of " + what, boxes.join(" | "));
         }
@@ -761,7 +730,7 @@ static void hostAliasCap(HTTraQt *app)
     box->setPlainText(QString(1024, 'a'));
     boxes.clear();
     d.findChild<QPushButton *>("pushDefault")->click();
-    expect(boxes == QStringList{cTranslator::translate(_HOST_ALIAS_LONG)} && d.focusWidget() == box, "Save as default refuses an alias box of 1024 bytes", boxes.join(" | "));
+    expect(boxes.isEmpty() && shownError(box) == cTranslator::translate(_HOST_ALIAS_LONG) && d.focusWidget() == box, "Save as default refuses an alias box of 1024 bytes", boxes.join(" | "));
     expect(settingsNow() == before, "Save as default saves nothing then");
 
     qInstallMessageHandler(old);
@@ -900,7 +869,8 @@ static QStringList wrongInputs(const OptionsDialog &d, const QStringList &pageNa
             }
 
             inputs++;
-            const bool want = live.contains(w) || expected;
+            // The buttons on the rows of the Scan Rules list have no name of their own.
+            const bool want = live.contains(w) || expected || (name == "rulezForm" && w->objectName().isEmpty());
 
             if (w->isEnabledTo(&const_cast<OptionsDialog &>(d)) != want) {
                 wrong << name + "/" + w->objectName();
@@ -936,7 +906,7 @@ static void livePages(HTTraQt *app)
         "browserForm/label1053", "browserForm/label1053_2",
         // The Scan Rules box and the inputs that edit it
         "rulezForm/scanList", "rulezForm/label1021_3", "rulezForm/label1022_2", "rulezForm/label1023",
-        "rulezForm/comboBox2008", "rulezForm/lineEdit356", "rulezForm/label1094", "rulezForm/label1093",
+        "rulezForm/comboBox2008", "rulezForm/lineEdit356", "rulezForm/label1094", "rulezForm/label1093", "rulezForm/rulesAsText",
     };
 
     app->initOptions();
@@ -947,7 +917,7 @@ static void livePages(HTTraQt *app)
         OptionsDialog d(app);
         const QStringList wrong = wrongInputs(d, pages, true);
         // Clean URLs, Manifest and the mail archive cannot go with single-file, see buildoptions_test and logoptions_test.
-        expect(wrong == QStringList({"buildForm/checkCleanUrls", "logForm/checkMailIndex", "logForm/checkManifest"}), "with no mirror, every input is enabled",
+        expect(wrong == QStringList({"buildForm/checkCleanUrls", "logForm/checkManifest", "logForm/checkMailIndex"}), "with no mirror, every input is enabled",
                wrong.join(" "));
     }
 
@@ -1409,7 +1379,7 @@ static void sizeAndPauseFields(HTTraQt *app)
             b.edit->setText(b.text); // a value the validator refuses can still come from a profile
         }
         d.findChild<QPushButton *>("buttonOk")->click();
-        expect(boxes == QStringList{cTranslator::translate(_NUMBER_REFUSED)} && d.isVisible() && b.edit->text() == b.text && d.focusWidget() == b.edit && b.edit->isVisible(), QString("OK refuses %1 on its field").arg(b.text), boxes.join(" | "));
+        expect(boxes.isEmpty() && shownError(b.edit) == cTranslator::translate(_NUMBER_REFUSED) && d.isVisible() && b.edit->text() == b.text && d.focusWidget() == b.edit && b.edit->isVisible(), QString("OK refuses %1 on its field").arg(b.text), shownError(b.edit) + " | " + boxes.join(" | "));
         expect(cOptions::prOptions["MaxWait"].toLongLong() == 4000000000LL && cOptions::prOptions["MaxAll"].toDouble() == 1.5, QString("%1 changes no option").arg(b.text));
         b.edit->setText(good);
         boxes.clear();
@@ -1432,7 +1402,7 @@ static void sizeAndPauseFields(HTTraQt *app)
         after[k] = saved.value(k);
     }
 
-    expect(boxes == QStringList{cTranslator::translate(_NUMBER_REFUSED)} && d.focusWidget() == pause, "Save as default refuses 99999999999999999999", boxes.join(" | "));
+    expect(boxes.isEmpty() && shownError(pause) == cTranslator::translate(_NUMBER_REFUSED) && d.focusWidget() == pause, "Save as default refuses 99999999999999999999", shownError(pause));
     expect(after == before && cOptions::prOptions["MaxWait"].toLongLong() == 4000000000LL, "Save as default saves nothing then");
     pause->setText("4000000000");
     boxes.clear();
@@ -1726,7 +1696,7 @@ static void tabOrder(HTTraQt *app)
         {_LOGINDEX, "logForm", "opt-log-index-cache"}, {_EXPERTS, "expertsForm", "opt-experts-only"}
     };
     static_assert(std::size(want) == OPTION_SITES, "one entry per tab");
-    expect(tabs->currentIndex() == 0, "the dialog opens on the first tab");
+    expect(tabs->currentIndex() == 1 && d.findChild<SidebarItem *>("page1")->isVisibleTo(&d), "the dialog opens on Scan Rules, the first page of the side list");
 
     for (int i = 0; i < OPTION_SITES; i++) {
         tabs->setCurrentIndex(i);
@@ -1735,135 +1705,41 @@ static void tabOrder(HTTraQt *app)
     }
 }
 
-// Do the two tab rows follow the selected page, with one tab shown as selected?
-static void tabRows(HTTraQt *app)
+// Does the list at the left follow the shown page, count its changes, and does the search show the matching rows?
+static void pageList(HTTraQt *app)
 {
     OptionsDialog d(app);
     d.show();
     QCoreApplication::processEvents();
     QTabBar *pages = d.findChild<QTabBar *>("tabBar");
-    QTabBar *first = d.findChild<QTabBar *>("tabRowFirst");
-    QTabBar *second = d.findChild<QTabBar *>("tabRowSecond");
-    expect(first != nullptr && second != nullptr && !pages->isVisible(), "two tab rows replace the single tab bar");
-    expect(first->tabText(0) == pages->tabText(0) && second->tabText(0) == pages->tabText(7)
-           && second->tabText(3) == pages->tabText(OPTION_SITES - 1), "the rows hold the tabs in order");
-    expect(first->count() == 8 && second->count() == 5, "each row holds its tabs and one hidden tab");
+    const auto item = [&d](int n) {
+        return d.findChild<SidebarItem *>("page" + QString::number(n));
+    };
+    expect(!pages->isVisible(), "the list replaces the tab bar");
 
-    second->setCurrentIndex(3);
-    QCoreApplication::processEvents();
-    expect(pages->currentIndex() == 10, "a click in the second row opens its page");
-    expect(!first->isTabVisible(first->currentIndex()), "the first row then shows no tab selected");
-    expect(second->y() > first->y(), "the second row moves next to the page");
-
-    first->setCurrentIndex(3);
-    QCoreApplication::processEvents();
-    expect(pages->currentIndex() == 3, "a click in the first row opens its page");
-    expect(first->y() > second->y(), "the first row moves back next to the page");
-    d.close();
-
-    // Tabs wider than the page, as in the macOS style, widen a dialog saved too narrow.
-    QFont tabFont = QApplication::font();
-    tabFont.setPointSize(14);
-    QApplication::setFont(tabFont, "QTabBar");
-    userSettings().setValue("sizeSettings", QSize(300, 300));
-    {
-        OptionsDialog narrow(app);
-        narrow.show();
-        QCoreApplication::processEvents();
-
-        for (const char *name : {"tabRowFirst", "tabRowSecond"}) {
-            const QTabBar *row = narrow.findChild<QTabBar *>(name);
-            const bool fits = row->sizeHint().width() <= row->width();
-            expect(fits || narrow.width() >= narrow.screen()->availableGeometry().width(),
-                   QString("the dialog opens wide enough for %1, or as wide as the screen").arg(name),
-                   QString("%1 > %2").arg(row->sizeHint().width()).arg(row->width()));
-        }
+    for (int i = 0; i < OPTION_SITES; i++) {
+        item(i)->click();
+        expect(pages->currentIndex() == i && item(i)->isChecked(), "a click in the list opens its page", QString::number(i));
     }
-
-    // Tabs wider than the screen still leave the dialog on it.
-    tabFont.setPointSize(24);
-    QApplication::setFont(tabFont, "QTabBar");
-    {
-        OptionsDialog wide(app);
-        expect(wide.width() <= wide.screen()->availableGeometry().width(), "the tab rows never widen the dialog past the screen",
-               QString::number(wide.width()));
-    }
-    QApplication::setFont(QApplication::font());
-    userSettings().remove("sizeSettings");
 
     pages->setCurrentIndex(9);
+    expect(item(9)->isChecked() && !item(10)->isChecked(), "the list follows a page chosen by code");
+
+    const int before = item(2)->count();
+    QLineEdit *size = d.findChild<QLineEdit *>("editMaxSize");
+    size->setText("123456");
+    expect(QTest::qWaitFor([&]() {
+        return item(2)->count() == qMax(0, before) + 1;
+    }), "the list counts the changed options of a page", QString::number(item(2)->count()));
+
+    QLineEdit *search = d.findChild<QLineEdit *>("searchOptions");
+    search->setText(QString(cTranslator::translate(_MAX_DEPTH)).remove('&'));
     QCoreApplication::processEvents();
-    expect(second->currentIndex() == 2 && !first->isTabVisible(first->currentIndex()), "the rows follow a page chosen by code");
-}
-
-// Does the Build page put Options alone at the right, with ISO9660 beside DOS names, as WinHTTrack does?
-static void buildPageRows(HTTraQt *app)
-{
-    OptionsDialog d(app);
-    d.show();
-    d.findChild<QTabBar *>("tabBar")->setCurrentIndex(5);
+    expect(d.findChild<QWidget *>("comboMaxDep")->isVisible() && !d.findChild<QWidget *>("scanList")->isVisible(), "the search shows only the rows it found");
+    search->clear();
     QCoreApplication::processEvents();
-    const QRect combo = d.findChild<QWidget *>("label1045")->geometry();
-    const QRect button = d.findChild<QWidget *>("label1209")->geometry();
-    const QRect dos = d.findChild<QWidget *>("label1030")->geometry();
-    const QRect iso = d.findChild<QWidget *>("label1031")->geometry();
-    expect(button.top() > combo.bottom() && button.bottom() < dos.top(), "Options has its own row");
-    expect(button.right() == combo.right() && button.width() < combo.width() / 2, "Options is small, at the right");
-    expect(iso.top() == dos.top() && iso.left() > dos.left(), "ISO9660 names sits beside DOS names");
-}
-
-// Does the Log page show the WARC rows before the log and index rows, as WinHTTrack does?
-static void warcRowsFirst(HTTraQt *app)
-{
-    OptionsDialog d(app);
-    QGridLayout *grid = d.findChild<QWidget *>("logForm")->findChild<QGridLayout *>("gridLayout");
-    expect(grid != nullptr && grid->indexOf(d.findChild<QWidget *>("checkWarc")) >= 0, "the Log page has its grid");
-    auto cell = [&d, grid](const char *name) {
-        const int i = grid->indexOf(d.findChild<QWidget *>(name));
-        int row = -1, col = -1, rowSpan, colSpan;
-
-        if (i >= 0) {
-            grid->getItemPosition(i, &row, &col, &rowSpan, &colSpan);
-        }
-
-        return QPoint(col, row);
-    };
-    const char *order[] = {"checkStoreAll", "checkNoRecatch", "checkWarc", "labelWarcFile"};
-
-    for (int i = 0; i < 4; i++) {
-        expect(cell(order[i]) == QPoint(0, i), QString("%1 is on row %2 of the Log page").arg(order[i]).arg(i));
-    }
-
-    // CDXJ and WACZ share row 4, indented under WARC, then the log row follows.
-    int row = -1, col, rowSpan, colSpan;
-    const int at = grid->indexOf(d.findChild<QLayout *>("layoutWarcOptions"));
-
-    if (at >= 0) {
-        grid->getItemPosition(at, &row, &col, &rowSpan, &colSpan);
-    }
-
-    d.show();
-    const QRect warc = d.findChild<QWidget *>("checkWarc")->geometry();
-    const QRect cdx = d.findChild<QWidget *>("checkWarcCdx")->geometry();
-    const QRect wacz = d.findChild<QWidget *>("checkWacz")->geometry();
-    expect(row == 4 && cdx.top() == wacz.top() && cdx.left() - warc.left() >= 16 && wacz.left() > cdx.right(), "CDXJ and WACZ sit side by side, indented under WARC");
-    expect(cell("labelWarcMaxSize") == QPoint(0, 5) && cell("checkLogFiles") == QPoint(0, 6), "the WARC segment size, then the log row, follow them");
-    expect(cell("checkChanges") == QPoint(0, 13) && cell("checkManifest") == QPoint(0, 14) && cell("checkEvents") == QPoint(0, 15),
-           "Manifest and Events are the last rows, after \"Report what changed\"");
-    expect(cell("editWarcFile") == QPoint(1, 3) && cell("editWarcMaxSize") == QPoint(1, 5) && cell("comboLogType") == QPoint(1, 6),
-           "the fields sit beside their labels");
-
-    QStringList tabOrder;
-    QWidget *page = d.findChild<QWidget *>("logForm");
-
-    for (QWidget *w = page->nextInFocusChain(); w != page; w = w->nextInFocusChain()) {
-        if (page->isAncestorOf(w) && (w->focusPolicy() & Qt::TabFocus)) {
-            tabOrder << w->objectName();
-        }
-    }
-
-    expect(tabOrder.mid(tabOrder.size() - 3) == QStringList({"checkChanges", "checkManifest", "checkEvents"}),
-           "Tab reaches Manifest and Events last", tabOrder.join(' '));
+    expect(pages->currentIndex() == 9 && d.findChild<QWidget *>("logForm")->isVisible() && !d.findChild<QWidget *>("comboMaxDep")->isVisible(),
+           "clearing the search goes back to the page");
 }
 
 // Does every list combo show and save the key's default when the saved row does not exist, as WinHTTrack does?
@@ -2129,7 +2005,7 @@ int main(int argc, char *argv[])
     QAction *open = app->findChild<QAction *>("openProjAct");
     expect(open && open->shortcut() == QKeySequence("Ctrl+O"), "Open shortcut", open ? open->shortcut().toString() : "no action");
 
-    treeDoubleClick(app);
+    recentProjects(app);
     browseProject(app);
     projectCategory(app);
     projectNameInfo(app);
@@ -2235,24 +2111,24 @@ int main(int argc, char *argv[])
     {
         OptionsDialog d(app);
         QTabBar *tabs = d.findChild<QTabBar *>("tabBar");
-        QTabBar *firstRow = d.findChild<QTabBar *>("tabRowFirst");
+        SidebarItem *rules = d.findChild<SidebarItem *>("page1");
         tabs->setCurrentIndex(1);
         QTextEdit *box = d.findChild<QTextEdit *>("scanList");
         box->setPlainText("+*.png\n\"+*.jpg\"");
-        firstRow->setCurrentIndex(2); // a click on the Limits tab
-        expect(tabs->currentIndex() == 1 && firstRow->currentIndex() == 1 && d.findChild<QWidget *>("rulezForm")->isVisibleTo(&d),
+        d.findChild<SidebarItem *>("page2")->click(); // Limits
+        expect(tabs->currentIndex() == 1 && rules->isChecked() && d.findChild<QWidget *>("rulezForm")->isVisibleTo(&d),
                "the Scan Rules page cannot be left over a rule the mirror refuses", QString::number(tabs->currentIndex()));
         expect(d.findChild<QLabel *>("labelExt")->text() == cTranslator::translate(_LIVE_RULES_BAD) + "\n\"+*.jpg\"", "leaving the page names the refused rule");
         box->setPlainText("+*.png");
-        firstRow->setCurrentIndex(2);
+        d.findChild<SidebarItem *>("page2")->click();
         tabs->setCurrentIndex(1);
         expect(d.findChild<QLabel *>("labelExt")->text() == cTranslator::translate(_LIVE_RULES), "fixed rules bring the usual live tip back");
         box->setPlainText("+*.png\n\"+*.jpg\"");
         d.show();
         tabs->setCurrentIndex(1);
         box->setFocus();
-        d.findChild<QTabBar *>("tabRowSecond")->setCurrentIndex(1); // a click on a second-row tab
-        expect(tabs->currentIndex() == 1 && firstRow->currentIndex() == 1 && d.focusWidget() == box, "a second-row tab cannot take the page either, and the box keeps the focus",
+        d.findChild<SidebarItem *>("page8")->click();
+        expect(tabs->currentIndex() == 1 && rules->isChecked() && d.focusWidget() == box, "no other page can take its place either, and the box keeps the focus",
                QString::number(tabs->currentIndex()));
         QStringList boxes;
         QTimer closer;
@@ -2268,7 +2144,7 @@ int main(int argc, char *argv[])
         expect(boxes.isEmpty() && tabs->currentIndex() == 1, "a bad number elsewhere does not pull the page off a refused rule", boxes.join(" | "));
         d.findChild<QLineEdit *>("editPause")->clear();
         box->setPlainText("+*.png");
-        firstRow->setCurrentIndex(2);
+        d.findChild<SidebarItem *>("page2")->click();
         expect(tabs->currentIndex() == 2, "the page can be left once the rules are fixed", QString::number(tabs->currentIndex()));
     }
     {
@@ -2305,13 +2181,11 @@ int main(int argc, char *argv[])
     livePages(app);
     helpTopicPerTab();
     tabOrder(app);
-    buildPageRows(app);
     cookiesFilter(app);
     presetLists(app);
     pausePastInt(app);
     saveDefaultKeepsProject(app);
-    warcRowsFirst(app);
-    tabRows(app);
+    pageList(app);
     listOutOfRange(app);
     acceptHelp(app);
 

@@ -36,8 +36,16 @@ class optionsMime : public OptionsPage, private Ui::mimeForm
 
     public:
         optionsMime(QWidget* parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
+        int search(const QString &what) override;
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
+        /// Hides the empty pairs.
+        void showUsedRows();
+        QList<QPushButton *> removers;
+        QPushButton *addButton = nullptr;
+        bool opened[8] = {};
 
     protected:
         void selectOnCombo(QComboBox &cb, QStringList &sl, QString vari);

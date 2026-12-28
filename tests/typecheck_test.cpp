@@ -78,7 +78,7 @@ void defaults(HTTraQt *app)
 
     expect(shown == d.translate(_TYPE_CHECK_LIST).split('\n') && shown.size() == 3, "the entries match the catalog text");
     expect(c->currentIndex() == 1, "the list shows Yes");
-    expect(d.findChild<QLabel *>("labelTypeCheck")->text() == d.translate(_TYPE_CHECK), "the list has its label");
+    expect(d.findChild<QLabel *>("labelTypeCheck")->text() == QString(d.translate(_TYPE_CHECK)).remove(':'), "the list has its label");
     expect(c->toolTip() == d.translate(_TYPE_CHECK_TIP), "the list has its tooltip");
     expect(c->property("helpTopic").toString() == "opt-type-check" && optionHelpTopics().contains("opt-type-check"),
            "the list names its guide section, which is a help target");

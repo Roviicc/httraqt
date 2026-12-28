@@ -176,6 +176,32 @@ optionsBrowser::optionsBrowser(QWidget* parent, Qt::WindowFlags fl)
     connect(browserForm::buttonAcceptHeaders, &QPushButton::clicked, this, &optionsBrowser::editAcceptHeaders);
 
     initTextPoints();
+    arrange();
+}
+
+
+void optionsBrowser::arrange()
+{
+    using F = Ui::browserForm;
+    startRows();
+    const QString notSent = this->dialog->translate(_UI_NOT_SENT);
+    newCard();
+    addRow(F::label1196_1, F::label1053_1);
+    addRow(F::label1196_2, F::label1053_2, 280);
+    addWideRow(F::label1196, F::label1053);
+    newCard();
+    addSwitch(F::checkBrowserHeaders);
+    QLabel *acceptName = new QLabel(F::buttonAcceptHeaders->text(), this);
+    F::buttonAcceptHeaders->setText(QString(this->dialog->translate(_SET_OPT)).remove('.'));
+    addRow(acceptName, F::buttonAcceptHeaders);
+    addRow(F::labelAcceptLanguage, F::editAcceptLanguage, 200);
+    F::editFromEmail->setPlaceholderText(notSent);
+    addRow(F::labelFromEmail, F::editFromEmail, 200);
+    F::editDefaultReferer->setPlaceholderText(notSent);
+    addWideRow(F::labelDefaultReferer, F::editDefaultReferer);
+    addWideRow(F::labelOtherHeaders, F::editOtherHeaders);
+    newCard();
+    addWideRow(F::label1197, F::label1054);
 }
 
 

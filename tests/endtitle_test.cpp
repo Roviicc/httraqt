@@ -9,6 +9,8 @@
 #include <QTemporaryDir>
 #include "usersettings.h"
 #include "wizardtest.h"
+#include "FinalTab.h"
+#include "MirrorHead.h"
 
 using namespace wizard;
 
@@ -111,13 +113,14 @@ int main(int argc, char **argv)
         } else if (step == StoppedEnd) {
             expect(app->windowTitle() == "Mirroring operation stopped before the end. - [endtitle.whtt]",
                    "a stopped mirror's title is the first line of its end text");
-            clickNext();
+            click(app->finalTab()->head->allButton);
+            next();
         } else if (step == BackToStart && app->currentTab == Start) {
             expect(app->windowTitle() == "HTTraQt Website Copier - [New project]", "the start page drops the project, as WinHTTrack does");
             expect(QFile::exists(tmp.path() + "/endtitle.whtt"), "Start saves the project file");
             hold = false;
             project = "endtitle2"; // a new project, so the wizard does not offer to continue the stopped one
-            step = ClickStart;
+            step = ClickNew;
             sinceStep.restart();
         } else if (step == MirrorStarted && !hold) {
             step = CompleteEnd;

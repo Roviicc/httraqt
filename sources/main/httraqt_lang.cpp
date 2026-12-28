@@ -37,7 +37,9 @@
 #include "includes/mnemonic.h"
 #include "includes/resourcedirs.h"
 #include "includes/qtcatalog.h"
-#include "includes/StartTab.h"
+#include "includes/MirrorsPage.h"
+#include "includes/Sidebar.h"
+#include "includes/uikit.h"
 #include "includes/OptionsTab.h"
 #include "includes/ConfirmTab.h"
 #include "includes/ProgressTab.h"
@@ -171,7 +173,16 @@ bool HTTraQt::getLangTable()
 
 void HTTraQt::setLangGUI()
 {
-    startTab()->translateTab();
+    mirrorsPage()->translateTab();
+    sidebar->translateTab();
+    formTitle->setText(QString(translate(_NEWPROJECT)));
+    formClose->setAccessibleName(translate(_CLOSE));
+    formClose->setToolTip(translate(_CLOSE));
+
+    if (formClose->icon().isNull()) {
+        formClose->setText(QString(QChar(0x00d7)));
+    }
+
     newProjTab()->translateTab();
     optionsTab()->translateTab();
     confirmTab()->translateTab();
@@ -189,7 +200,7 @@ void HTTraQt::setLangGUI()
     // actions translate
     translateActions();
 
-    rebuildWorkDirView();
+    prepareBaseFolder();
 }
 
 
@@ -226,7 +237,6 @@ void HTTraQt::translateActions()
 {
     buttonsWidget->translateButtons();
 
-    dirView->setToolTip(translate(_PROJ_TREE_TIP));
     menuFile->setTitle(translate(_FILE));
 
     translateActions(newProjAct, _P18);

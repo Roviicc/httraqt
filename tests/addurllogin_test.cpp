@@ -141,9 +141,9 @@ int main(int argc, char **argv)
     expect(boxes.isEmpty(), "Add URL takes a login with a dot");
     expect(tab->textEdit->toPlainText() == "http://john%2edoe:pw@www.example.com/\n", "Add URL puts the login before the host");
 
-    // "http://" is a label beside the field, as in WinHTTrack.
+    // "http://" is only the placeholder, so a typed https:// address does not follow it.
     InsertUrlDialog *fresh = new InsertUrlDialog(app);
-    expect(fresh->label1234->text().isEmpty() && fresh->labelScheme->text() == "http://", "the URL field starts empty");
+    expect(fresh->label1234->text().isEmpty() && fresh->label1234->placeholderText() == "http://", "the URL field starts empty");
     delete fresh;
 
     const struct {
@@ -174,7 +174,7 @@ int main(int argc, char **argv)
     cTranslator tr;
     expect(tr.loadTranslation(catalog.fileName()), "load the catalog");
     fresh = new InsertUrlDialog(app);
-    expect(fresh->windowTitle() == "Inserer une URL" && fresh->label1223->text() == "Adresse :", "the title and label are translated");
+    expect(fresh->windowTitle() == "Inserer une URL" && fresh->findChild<QLabel *>("urlName")->text() == "Adresse", "the title and label are translated");
     delete fresh;
 
 #if defined(HTTRAQT_LOGIN_BROWSER_BUILT) && !defined(Q_OS_MACOS)

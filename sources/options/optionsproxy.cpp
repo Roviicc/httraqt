@@ -18,6 +18,7 @@
  * License along with HTTraQt. If not, see  http://www.gnu.org/licenses    *
  ***************************************************************************/
 
+#include <QHBoxLayout>
 #include "includes/OptionsDialog.h"
 #include "includes/optionsproxy.h"
 #include "../main/includes/httraqt.h"
@@ -55,6 +56,38 @@ optionsProxy::optionsProxy(QWidget* parent, Qt::WindowFlags fl)
     proxyForm::editLogin->setToolTip(this->dialog->translate(_PROXY_LOGIN_TIP));
     proxyForm::editPass->setToolTip(this->dialog->translate(_PROXY_PASS_TIP));
     offerSystemProxy(systemProxy());
+    arrange();
+}
+
+
+void optionsProxy::arrange()
+{
+    using F = Ui::proxyForm;
+    startRows();
+    // The system's proxy is one click away, but never used by itself.
+    if (QAction *use = findChild<QAction *>("systemProxyAct")) {
+        QPushButton *button = makeButton(this, ButtonKind::Outline, "proxy");
+        button->setObjectName("systemProxyButton");
+        button->setText(use->toolTip());
+        connect(button, &QPushButton::clicked, use, &QAction::trigger);
+        QWidget *line = new QWidget(this);
+        QHBoxLayout *left = new QHBoxLayout(line);
+        left->setContentsMargins(0, 0, 0, 0);
+        left->addWidget(button);
+        left->addStretch(1);
+        addBlock(line);
+    }
+
+    newCard();
+    addRow(F::labelProxyType, F::comboProxyType, 200);
+    addRow(F::labelProxy, F::editProxy, 240);
+    addRow(F::labelPort, F::editPort);
+    newCard();
+    addRow(F::labelLogin, F::editLogin, 240);
+    addRow(F::labelPass, F::editPass, 240);
+    addSwitch(F::labelHide);
+    newCard();
+    addSwitch(F::labelFtp);
 }
 
 

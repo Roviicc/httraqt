@@ -6,14 +6,14 @@
 
 #include <QString>
 
-/// Returns a byte count with its unit, as WinHTTrack shows it, for example "512,00KiB".
+/// Returns a byte count with its unit, for example "512.0 KiB".
 QString byteCountText(qint64 bytes);
 
-/// Returns the elapsed time as the progress page shows it, for example "1h,02min03s".
+/// Returns the elapsed time as the progress page shows it, for example "1 h 2 min".
 QString elapsedTimeText(int seconds);
 
-/// Formats bytes/s as "12,29KiB/s (10,09KiB/s)": current, then average.
-QString transferRateText(long current, long average);
+/// Returns bytes per second with their unit, for example "12.2 KiB/s".
+QString byteRateText(long rate);
 
 /// Returns the progress page's status line. @p blinkOn is the visible half of the paused blink.
 /// @p phase is hts_is_testing() while @p parsing. An unknown phase keeps @p shown.

@@ -37,6 +37,8 @@ class optionsExperts : public OptionsPage, private Ui::expertsForm
         optionsExperts(QWidget* parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 };
 
 #endif

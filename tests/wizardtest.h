@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-// Drives the main window through the new-project wizard against a local server.
+// Drives the main window from the list of mirrors through the New project form, against a local server.
 
 #ifndef WIZARDTEST_H
 #define WIZARDTEST_H
@@ -22,15 +22,16 @@
 #include "httraqt.h"
 #include "buttonPanel.h"
 #include "menuitems.h"
+#include "MirrorsPage.h"
 #include "testdir.h"
 
 namespace wizard
 {
 enum Page { Start, NewProject, Options, Confirm, Progress, Final }; // order of HTTraQt::widgets
-enum Step { ClickStart, NameProject, SetUrl, ConfirmStart, MirrorStarted }; // a test's own steps start at MirrorStarted
+enum Step { ClickNew, NameProject, SetUrl, MirrorStarted }; // a test's own steps start at MirrorStarted
 
 inline HTTraQt *app;
-inline int step = ClickStart;
+inline int step = ClickNew;
 inline QElapsedTimer sinceStep;
 
 [[noreturn]] inline void fail(const char *why)
@@ -46,33 +47,57 @@ inline void next()
     sinceStep.restart();
 }
 
-inline void clickNext()
+inline void click(QAbstractButton *button)
 {
-    QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
-    next();
+    if (!button->isEnabled()) {
+        fail(qPrintable("the button \"" + button->text() + "\" is disabled"));
+    }
+
+    QTimer::singleShot(0, button, &QAbstractButton::click);
 }
 
-/// Runs the wizard steps up to MirrorStarted; @p setup tunes the Options and Confirm pages before they are left.
+/// Presses New project on the list.
+inline void clickNew()
+{
+    click(app->mirrorsPage()->newButton);
+}
+
+/// Presses Start mirror in the form.
+inline void clickStart()
+{
+    click(app->buttonsWidget->nextButton);
+}
+
+/// Names the project in the form, then does what opening the options does: it looks the project up.
+inline void nameProject(const QString &base, const QString &project)
+{
+    app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
+    app->widgets[NewProject]->findChild<QComboBox *>("comboProjName")->setEditText(project);
+
+    if (!app->settleProject()) {
+        fail("the form refused the project");
+    }
+}
+
+/// Runs the steps up to MirrorStarted; @p setup tunes the Options and Confirm parts of the form before the start.
 inline void fillWizard(const QString &url, const QString &base, const char *project, void (*setup)(Page))
 {
     if (sinceStep.elapsed() > 60000) {
         fail("timed out");
     }
 
-    if (step == ClickStart) {
-        clickNext();
+    if (step == ClickNew) {
+        clickNew();
+        next();
     } else if (step == NameProject && app->currentTab == NewProject) {
-        app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
-        app->widgets[NewProject]->findChild<QComboBox *>("comboProjName")->setEditText(project);
-        clickNext();
+        nameProject(base, project);
+        next();
     } else if (step == SetUrl && app->currentTab == Options) {
-        app->currentWorkDir = base; // page 2 of a new project reloads the stored base folder
         app->widgets[Options]->findChild<QTextEdit *>("textEdit")->setText(url);
         setup(Options);
-        clickNext();
-    } else if (step == ConfirmStart && app->currentTab == Confirm) {
         setup(Confirm);
-        clickNext();
+        clickStart();
+        next();
         // Queued before the mirror can end, so it sees the progress page the click opened.
         QTimer::singleShot(0, app, [] {
             if (app->currentTab == Progress && !wrongMenuItems(app, Progress).isEmpty()) {

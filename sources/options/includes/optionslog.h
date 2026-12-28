@@ -38,6 +38,8 @@ class optionsLog : public OptionsPage, private Ui::logForm
         optionsLog(QWidget* parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     private slots:
         void warcToggled(bool on);

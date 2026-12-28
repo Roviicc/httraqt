@@ -18,7 +18,7 @@ int main(int argc, char **argv)
 
     int failures = 0;
 
-    if (!progress->l_saved->isVisibleTo(progress)) {
+    if (!progress->i0->isVisibleTo(progress)) {
         std::printf("FAIL: the statistics are not shown\n");
         failures++;
     }

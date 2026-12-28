@@ -104,7 +104,7 @@ void cancel()
     QTimer yes;
     QObject::connect(&yes, &QTimer::timeout, &yes, [&yes, &asked] {
         if (QMessageBox *q = messageBox()) {
-            if (q->text() != cTranslator::translate(_STOPPROG)) {
+            if (q->text() != cTranslator::translate(_STOPQ) + "\n" + cTranslator::translate(_UI_STOP_HELP)) {
                 fail("Cancel did not ask to stop the mirror");
             }
 

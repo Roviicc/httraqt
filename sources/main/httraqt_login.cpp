@@ -18,6 +18,7 @@
  * License along with HTTraQt. If not, see  http://www.gnu.org/licenses    *
  ***************************************************************************/
 
+#include <QTextEdit>
 #include <QApplication>
 #include <QByteArray>
 #include <QDir>

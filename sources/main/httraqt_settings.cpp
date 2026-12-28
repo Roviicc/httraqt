@@ -51,9 +51,7 @@ QString HTTraQt::profileValue(const QString &dir, const QString &key)
 
 void HTTraQt::loadDefaultOptions()
 {
-    int ans = MessageBox::exec(this, translate(_QUEST), translate(_LOADDEFAULT), QMessageBox::Question);
-
-    if (ans == QMessageBox::Yes) {
+    if (MessageBox::ask(this, translate(_QUEST), translate(_LOADDEFAULT), translate(_UI_LOAD), translate(_CANCEL))) {
         readSettings(true);
         optionsFromProject = false;
     }
@@ -62,9 +60,7 @@ void HTTraQt::loadDefaultOptions()
 
 void HTTraQt::saveDefaultOptions()
 {
-    int ans = MessageBox::exec(this, translate(_QUEST), translate(_SAVEDEFAULT), QMessageBox::Question);
-
-    if (ans == QMessageBox::Yes) {
+    if (MessageBox::ask(this, translate(_QUEST), translate(_SAVEDEFAULT), translate(_UI_SAVE), translate(_CANCEL))) {
         writeSettings(true); // global options
     }
 }
@@ -72,9 +68,7 @@ void HTTraQt::saveDefaultOptions()
 
 void HTTraQt::resetToDefault()
 {
-    int ans = MessageBox::exec(this, translate(_QUEST), translate(_RESETDEFAULT), QMessageBox::Question);
-
-    if (ans == QMessageBox::Yes) {
+    if (MessageBox::ask(this, translate(_QUEST), translate(_RESETDEFAULT), translate(_UI_RESET), translate(_CANCEL))) {
         initOptions();
         optionsFromProject = false;
         // As in WinHTTrack, the reset becomes the saved defaults, but the base folder and language stay.
@@ -174,7 +168,6 @@ void HTTraQt::writeGUISettings(void)
 {
     QSettings s = userSettings();
     s.setValue("geometry", saveGeometry());
-    s.setValue("treeSplitter", splitter_2->saveState());
     s.setValue("WorkDir", currentWorkDir);
     s.setValue("LANGUAGE", currentLang);
     int i = 0;
@@ -237,9 +230,6 @@ void HTTraQt::readGUISettings()
         setWindowState(windowState() | Qt::WindowMaximized);
     }
 
-    // A collapsed page would stay hidden on every start.
-    splitter_2->setCollapsible(1, false);
-    splitter_2->restoreState(s.value("treeSplitter").toByteArray());
     currentLang = s.value("LANGUAGE").toString();
     endNoticeAct->setChecked(s.value("EndNotice", false).toBool()); // off by default, because WinHTTrack binds no sound
     for (int i = 0; i < 8; i++) {
@@ -395,5 +385,5 @@ void HTTraQt::setMainOptionsToGUI()
     optionsTab()->textEdit->setPlainText(str);
 
     GetProfile("CurrentURLList", str);
-    optionsTab()->label1286->setText(str);
+    optionsTab()->setUrlListFile(str);
 }

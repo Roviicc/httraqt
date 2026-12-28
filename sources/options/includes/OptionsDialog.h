@@ -44,9 +44,6 @@ struct trWidgets {
 #include "../../main/includes/httraqt.h"
 #include "../../main/includes/options.h"
 
-#include "ui_OptionsDialog.h"
-// #include "ui_optionsBuild.h"
-
 #include "optionslinks.h"
 #include "optionslimits.h"
 #include "optionsproxy.h"
@@ -87,9 +84,14 @@ class optionsSpider;
 class optionsMime;
 
 
+class QLabel;
+class QPushButton;
 class QScrollArea;
+class QTabBar;
+class QTimer;
+class SettingsFrame;
 
-class OptionsDialog: public QDialog, public Ui::OptionsDialog, public cTranslator, public cOptions
+class OptionsDialog: public QDialog, public cTranslator, public cOptions
 {
         Q_OBJECT
     public:
@@ -99,16 +101,26 @@ class OptionsDialog: public QDialog, public Ui::OptionsDialog, public cTranslato
         void setToGUI();
         void getFromGUI();
         void initOptionsDialog();
+        /// Opens the page @p n of the list.
+        void showPage(int n);
+        /// How many options of the project differ from HTTrack's defaults?
+        static int changedOptions(const QString &uiLanguages);
+
+        /// The pages by number, in WinHTTrack's tab order.
+        enum PageNumber { ProxyPage, RulesPage, LimitsPage };
 
     private slots:
         void onHelp();
         void onOk();
         void onSaveDefOptions();
         void switchPages(int n);
-        void syncTabRows(int n);
+        void search(const QString &what);
 
     private:
-        void fitPages();
+        /// Counts the changed options of each page beside its name.
+        void countChanges();
+        /// How many of the options of page @p n differ from their default?
+        static int changedOn(int n, const QString &uiLanguages);
         // Greys every input a running mirror does not receive.
         void greyNonLivePages();
         // Shows the first number field that cannot be saved, with an error, and tells whether there was one.
@@ -136,12 +148,16 @@ class OptionsDialog: public QDialog, public Ui::OptionsDialog, public cTranslato
         optionsMime*    pMime;
 
         // max OPTION_SITES
-        std::array<QWidget *, OPTION_SITES> pages;
-        QScrollArea*    pagesScroll;
-        bool            openHeightSet = false;
+        std::array<OptionsPage *, OPTION_SITES> pages;
+        SettingsFrame  *frame;
+        QTabBar        *tabBar;     ///< hidden, holds the number of the page
+        QLabel         *foundLabel; ///< how many options a search found
+        QPushButton    *pushDefault;
+        QPushButton    *buttonHelp;
+        QPushButton    *buttonCancel;
+        QPushButton    *buttonOk;
+        QTimer         *countTimer;
         static int      headers[OPTION_SITES];
-        // The visible tabs, in two rows as in WinHTTrack. tabBar stays the selector the code drives.
-        QTabBar*        tabRows[2];
 
         QString         helpText;
 

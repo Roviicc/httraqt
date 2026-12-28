@@ -1,7 +1,7 @@
 # Documentation screenshots
 
-`httraqt-shots` is the app with `shoot.cpp` in place of `main()`. It walks the
-wizard on a demo site, opens each options tab, and saves one PNG per screen.
+`httraqt-shots` is the app with `shoot.cpp` in place of `main()`. It fills
+the New project form for a demo site, opens each options page, and saves one PNG per screen.
 The names follow the other GUI sets, so the engine's `tools/doc-images.py` in
 xroche/httrack can map them to `html/img/guide-qt-*.png` once it has a `qt`
 column.

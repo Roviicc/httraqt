@@ -61,6 +61,43 @@ optionsLog::optionsLog(QWidget* parent, Qt::WindowFlags fl)
     logForm::editSingleFileMax->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]{0,19}"), this));
     connect(logForm::checkSingleFile, &QCheckBox::toggled, this, &optionsLog::singleFileToggled);
     singleFileToggled(logForm::checkSingleFile->isChecked());
+    arrange();
+}
+
+
+void optionsLog::arrange()
+{
+    using F = Ui::logForm;
+    startRows();
+    F::editWarcFile->setPlaceholderText(this->dialog->translate(_UI_AUTOMATIC));
+    F::editWarcMaxSize->setPlaceholderText(this->dialog->translate(_UI_NO_LIMIT));
+    newCard();
+    addSwitch(F::checkLogFiles);
+    // The form has no name for it, so its tool tip becomes the name.
+    QLabel *logType = new QLabel(this->dialog->translate(_LOG_TYPE_TIP), this);
+    logType->setObjectName("labelLogType");
+    F::comboLogType->setToolTip(QString());
+    addRow(logType, F::comboLogType)->indent();
+    addSwitch(F::checkChanges);
+    addSwitch(F::checkManifest);
+    addSwitch(F::checkEvents);
+    newCard();
+    addSwitch(F::checkMakeIndex);
+    addSwitch(F::checkBuildTopIndex);
+    addSwitch(F::checkMakeWordbase);
+    newCard();
+    addSwitch(F::checkStoreAll);
+    addSwitch(F::checkNoRecatch);
+    newCard();
+    addSwitch(F::checkWarc);
+    addRow(F::labelWarcFile, F::editWarcFile)->indent();
+    addSwitch(F::checkWarcCdx)->indent();
+    addSwitch(F::checkWacz)->indent();
+    addRow(F::labelWarcMaxSize, F::editWarcMaxSize)->indent();
+    newCard();
+    addSwitch(F::checkMailIndex);
+    addSwitch(F::checkSingleFile);
+    addRow(F::labelSingleFileMax, F::editSingleFileMax)->indent();
 }
 
 
