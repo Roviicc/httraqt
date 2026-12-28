@@ -76,6 +76,7 @@ int main(int argc, char **argv)
     QStandardPaths::setTestModeEnabled(true);
     QApplication qapp(argc, argv);
 
+    QLocale::setDefault(QLocale::c()); // a US system writes 9:12 AM
     const QDateTime now(QDate(2026, 3, 10), QTime(12, 0));
     expect(lastRunText(QDateTime(QDate(2026, 3, 10), QTime(9, 12)), now) == "Today, 09:12", "a run of today");
     expect(lastRunText(QDateTime(QDate(2026, 3, 9), QTime(18, 40)), now) == "Yesterday, 18:40", "a run of yesterday");

@@ -16,6 +16,7 @@
 #include <QTimer>
 #include "httraqt.h"
 #include "InsertUrlDialog.h"
+#include "NewProjTab.h"
 #include "OptionsTab.h"
 #include "testperms.h"
 #ifdef HTTRAQT_LOGIN_BROWSER_BUILT
@@ -359,6 +360,12 @@ int main(int argc, char **argv)
     app->SetProfile("CurrentUrl", suffixed);
     // The backend ignores Clear while a window of the profile ends, so each close waits.
     expect(closeLogin(loginWindow) && closeLogin(otherWindow), "the login windows close");
+
+    // The button is in the form, which holds the project by now.
+    NewProjTab *names = static_cast<NewProjTab *>(app->widgets[1]);
+    names->editBasePath->setText(app->currentWorkDir);
+    names->comboProjName->setEditText(app->currentProject);
+    app->currentTab = HTTraQt::OptionsPage;
 
     // Done after Clear login replaces the address it opened.
     QPointer<QWidget> holder = openLogin(app, QUrl("about:blank"));
