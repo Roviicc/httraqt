@@ -40,6 +40,8 @@ class optionsFlow : public OptionsPage, private Ui::flowForm
         QLineEdit *unreadableField() const;
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     protected:
         void selectOnCombo(QComboBox &cb, QStringList &sl, QString vari);

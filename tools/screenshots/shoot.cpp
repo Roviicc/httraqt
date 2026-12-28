@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-// Walks the wizard on a demo site and saves one PNG per screen: shoot OUTDIR URL.
+// Walks the app on a demo site and saves one PNG per screen: shoot OUTDIR URL.
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,11 +20,12 @@
 #include "httraqt.h"
 #include "buttonPanel.h"
 #include "FinalTab.h"
+#include "MirrorsPage.h"
 #include "version.h"
 
 namespace
 {
-// Wizard pages, as HTTraQt::currentTab and HTTraQt::widgets number them.
+// Pages and states of the form, as HTTraQt::currentTab and HTTraQt::widgets number them.
 enum Page { Start, NewProject, Options, Confirm, Progress, Final };
 
 struct Step {
@@ -122,7 +123,7 @@ void addDialogShot(const char *cls, const QString &stem)
 
 void buildWalk()
 {
-    // OptionsDialog tabs in order. A file's number is not its tab position.
+    // OptionsDialog pages in the order of its hidden tab bar. A file's number is not its tab position.
     static const struct {
         int name;
         const char *stem;
@@ -143,14 +144,13 @@ void buildWalk()
 
     add("01_startup", settled, [] {
         shoot(app, "01_startup");
-        clickLater(app->buttonsWidget->nextButton);
+        clickLater(app->mirrorsPage()->newButton);
     });
     add("02_project_name", [] { return onPage(NewProject) && settled(); }, [] {
         find<QComboBox>(app->widgets[NewProject], "comboProjName")->setEditText("Example");
         shoot(app, "02_project_name");
-        clickLater(app->buttonsWidget->nextButton);
     });
-    add("03_project_setup", [] { return onPage(Options) && settled(); }, [] {
+    add("03_project_setup", settled, [] {
         find<QTextEdit>(app->widgets[Options], "textEdit")->setText(siteUrl);
         shoot(app, "03_project_setup");
         clickLater(find<QAbstractButton>(app->widgets[Options], "label04")); // Add URL
@@ -192,9 +192,8 @@ void buildWalk()
 
     add("close options", [] { return onTop("OptionsDialog"); }, [] {
         modal()->reject();
-        clickLater(app->buttonsWidget->nextButton);
     });
-    add("15_ready_to_start", [] { return onPage(Confirm) && settled(); }, [] {
+    add("15_ready_to_start", [] { return modal() == nullptr && onPage(NewProject) && settled(); }, [] {
         shoot(app, "15_ready_to_start");
         clickLater(app->buttonsWidget->nextButton);
     });

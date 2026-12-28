@@ -21,13 +21,15 @@
 #ifndef INSERTURL_H
 #define INSERTURL_H
 
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 #include "httraqt.h"
-#include "ui_InsertUrlDialog.h"
 
 
 class HTTraQt;
 
-class InsertUrlDialog: public QDialog, public Ui::InsertUrlDialog, public cTranslator
+class InsertUrlDialog: public QDialog, public cTranslator
 {
         Q_OBJECT
     public:
@@ -38,12 +40,24 @@ class InsertUrlDialog: public QDialog, public Ui::InsertUrlDialog, public cTrans
         void translateDialog();
 
     public:
+        QLineEdit *label1234; ///< the address
+        QLineEdit *label1233; ///< the login
+        QLineEdit *label1232; ///< the password
+        QPushButton *label1;  ///< OK
+        QPushButton *label2;  ///< Cancel
         QString m_urllogin;
         QString m_urlpass;
         QString m_urladr;
 
     private:
+        /// Shows @p text in red below the address, or nothing for "".
+        void showError(const QString &text);
         HTTraQt* mainWindow;
+        QLabel *urlName;
+        QLabel *error;
+        QLabel *loginTitle;
+        QLabel *loginName;
+        QLabel *passName;
 };
 
 #endif

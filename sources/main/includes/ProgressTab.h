@@ -21,23 +21,29 @@
 #ifndef PROCESSTABULATOR_H
 #define PROCESSTABULATOR_H
 
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QWidget>
 #include <QString>
 #include <QStandardItemModel>
 #include <QVector>
 
 #include "httraqt.h"
-#include "ui_ProgressTab.h"
 
 
 class HTTraQt;
 class QEvent;
 class QObject;
-class QPushButton;
 class QResizeEvent;
+class QStackedWidget;
 class QTabWidget;
+class QComboBox;
+class QLineEdit;
+class LogView;
+class MirrorHead;
 
-class ProgressTab: public QWidget, public Ui::ProgressTab, public cTranslator
+class ProgressTab: public QWidget, public cTranslator
 {
         Q_OBJECT
     public:
@@ -49,6 +55,35 @@ class ProgressTab: public QWidget, public Ui::ProgressTab, public cTranslator
         void clearLog();
         /// Moves the Log and Failed links pages from @p from to @p to, and hides @p to while it is empty.
         void moveLogPages(QTabWidget *from, QTabWidget *to);
+        /// Shows the saved log of a mirror that ran before, in place of the live one.
+        void loadLog(const QString &dir);
+        /// Shows the state that the mirror is in.
+        void showState();
+
+        /// The columns of progressSheet.
+        enum Column { Operation, File, Progress, Size, Skip, ColumnCount };
+
+        MirrorHead *head;
+        QTabWidget *tabWidget;
+        QWidget *tabWidgetPage1; ///< the current transfers
+        QWidget *tabLog;
+        QWidget *tabFailed;
+        QTableWidget *progressSheet;
+        QTableWidget *failedSheet;
+        LogView *logView;
+        QPushButton *logFileButton;
+        QPushButton *pauseButton;
+        QPushButton *stopPageButton;
+        QPushButton *modifyButton;
+        QLabel *inforun; ///< what the mirror does now
+        QLabel *i0;      ///< bytes saved
+        QLabel *i1;      ///< time
+        QLabel *i2;      ///< links scanned
+        QLabel *i3;      ///< connections
+        QLabel *i4;      ///< transfer rate
+        QLabel *i5;      ///< errors
+        QLabel *i6;      ///< files written
+        QLabel *i7;      ///< files updated
 
     public slots:
         /// Opens the details window of the transfer on row @p row, unless the row is empty or @p column is the cancel button.
@@ -65,6 +100,21 @@ class ProgressTab: public QWidget, public Ui::ProgressTab, public cTranslator
         void resizeEvent(QResizeEvent *event) override;
 
     private:
+        QWidget *buildTransfers();
+        QWidget *buildLog();
+        QWidget *buildFailed();
+        /// Shows @p text as the file of row @p row.
+        void setRowName(int row, const QString &text, const QString &tip = QString());
+        /// Shows the log, or says that it is empty.
+        void updateEmptyLog();
+        void updateFailedCount();
+        void addFailed(const QString &url, const QString &reason);
+        QStackedWidget *logStack;
+        QStackedWidget *failedStack;
+        QComboBox *logFilter;
+        QLineEdit *logFind;
+        QLabel *l_actconn;
+        QLabel *l_updated;
         /// Fits the columns to the page width, keeping the Skip column as wide as its button.
         void sizeColumns();
         /// Sets the tray icon tooltip to @p text unless it already shows it.

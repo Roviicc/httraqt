@@ -14,6 +14,8 @@
 #include <QVBoxLayout>
 
 #include "includes/LogDialog.h"
+#include "includes/LogView.h"
+#include "includes/uikit.h"
 #include "includes/translator.h"
 
 // The most bytes one refresh reads, so a large log loads without freezing the window.
@@ -42,23 +44,26 @@ LogDialog::LogDialog(const QString &logDir, bool errorsOnly, QWidget *parent)
     filter->addItems(cTranslator::translatedList(_LOG_FILTER_LIST));
     findText = new QLineEdit(this);
     findText->setToolTip(cTranslator::translate(_FIND_TIP));
-    QPushButton *findButton = new QPushButton(cTranslator::translate(_FIND), this);
-    switchButton = new QPushButton(this);
+    findText->setPlaceholderText(cTranslator::translate(_FIND_TIP));
+    QPushButton *findButton = makeButton(this);
+    findButton->setText(cTranslator::translate(_FIND));
+    switchButton = makeButton(this);
     switchButton->setToolTip(cTranslator::translate(_SWITCH_LOG_TIP));
-    text = new QPlainTextEdit(this);
-    text->setReadOnly(true);
-    text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    text = new LogView(this);
+    text->setFrameShape(QFrame::StyledPanel);
     text->setMinimumSize(640, 400);
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     buttons->button(QDialogButtonBox::Close)->setText(cTranslator::translate(_CLOSE));
     buttons->button(QDialogButtonBox::Close)->setToolTip(cTranslator::translate(_CLOSE_LOG_TIP));
 
+    styleButtons(buttons);
     QHBoxLayout *top = new QHBoxLayout();
     top->addWidget(filter);
     top->addWidget(findText, 1);
     top->addWidget(findButton);
     top->addWidget(switchButton);
     QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->setSpacing(12);
     layout->addLayout(top);
     layout->addWidget(text);
     layout->addWidget(buttons);

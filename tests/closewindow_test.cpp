@@ -26,13 +26,14 @@
 #include <QTimer>
 #include "httraqt.h"
 #include "buttonPanel.h"
+#include "MirrorsPage.h"
 #include "testdir.h"
 
 namespace
 {
 enum Page { Start, NewProject, Options, Confirm, Progress, Final }; // order of HTTraQt::widgets
 enum Step {
-    ClickStart, NameProject, SetUrl, ConfirmStart, CloseWhileStalled, AnswerNo, CloseAfterNo, AnswerYes, Ended
+    ClickNew, NameProject, SetUrl, CloseWhileStalled, AnswerNo, CloseAfterNo, AnswerYes, Ended
 };
 
 HTTraQt *app;
@@ -40,7 +41,7 @@ bool escape = false; // Escape or tray Exit, which stop only the mirror
 bool tray = false;
 bool finalKept = false; // the final page survived an Escape
 bool slowServed = false;
-int step = ClickStart;
+int step = ClickNew;
 QElapsedTimer sinceStep;
 
 [[noreturn]] void fail(const char *why)
@@ -60,7 +61,7 @@ QMessageBox *question()
 {
     QMessageBox *q = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
 
-    if (q != nullptr && escape && q->text() != cTranslator::translate(_STOPPROG)) {
+    if (q != nullptr && escape && q->text() != cTranslator::translate(_STOPQ) + "\n" + cTranslator::translate(_UI_STOP_HELP)) {
         fail("the stop did not ask to stop the mirror");
     }
 
@@ -93,7 +94,7 @@ void closeOrEscape()
     });
 }
 
-// Off the progress page, Escape must neither ask nor quit. Returns true once that was checked.
+// Off the running page and the form, Escape must neither ask nor quit. Returns true once that was checked.
 bool escapeIgnored()
 {
     static QElapsedTimer pressed;
@@ -156,8 +157,12 @@ void tick(const QString &url, const QString &base)
     }
 
     switch (step) {
-    case ClickStart:
-        QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
+    case ClickNew:
+        if (!escapeIgnored()) {
+            break;
+        }
+
+        QTimer::singleShot(0, app->mirrorsPage()->newButton, &QAbstractButton::click);
         next();
         break;
 
@@ -165,7 +170,11 @@ void tick(const QString &url, const QString &base)
         if (app->currentTab == NewProject) {
             app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
             app->widgets[NewProject]->findChild<QComboBox *>("comboProjName")->setEditText("closewindow");
-            QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
+
+            if (!app->settleProject()) {
+                fail("the form refused the project");
+            }
+
             next();
         }
 
@@ -173,16 +182,7 @@ void tick(const QString &url, const QString &base)
 
     case SetUrl:
         if (app->currentTab == Options) {
-            app->currentWorkDir = base; // page 2 of a new project reloads the stored base folder
             app->widgets[Options]->findChild<QTextEdit *>("textEdit")->setText(url);
-            QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
-            next();
-        }
-
-        break;
-
-    case ConfirmStart:
-        if (app->currentTab == Confirm && escapeIgnored()) {
             QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
             next();
         }

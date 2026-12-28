@@ -123,21 +123,21 @@ static QString startMirror(HTTraQt *app, const QString &base, const QString &nam
         expect(f.open(QIODevice::WriteOnly) && f.write(text) == text.size(), "the old bundle gets its extra line");
     }
 
-    // The previous mirror leaves the wizard on its last page.
+    // The previous mirror leaves its result on screen.
     expect(waitFor([app]() {
         if (app->currentTab != Start) {
-            QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
+            app->restartWizard();
         }
 
         return app->currentTab == Start;
-    }), "the wizard is back on its first page");
+    }), "the window is back on the list");
     wizard::app = app;
-    wizard::step = wizard::ClickStart;
+    wizard::step = wizard::ClickNew;
     wizard::sinceStep.start();
     const QByteArray projectName = name.toUtf8();
     expect(waitFor([&]() {
         wizard::fillWizard(check.url, base, projectName.constData(), noSetup);
-        return wizard::step == wizard::MirrorStarted && app->currentTab != wizard::Confirm;
+        return wizard::step == wizard::MirrorStarted && app->currentTab != wizard::Options;
     }, 60000), "the mirror starts");
     return project;
 }

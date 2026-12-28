@@ -34,6 +34,7 @@
 #include <QStandardPaths>
 #include "httraqt.h"
 #include "buttonPanel.h"
+#include "MirrorsPage.h"
 #include <QNetworkCookie>
 #include "loginbundle.h"
 #include "cmdquote.h"
@@ -42,7 +43,7 @@
 namespace
 {
 enum Page { Start, NewProject, Options, Confirm, Progress, Final }; // order of HTTraQt::widgets
-enum Step { ClickStart, NameProject, FillBox, ConfirmStart, Refused, CheckNotStarted, StartPlain, WaitEnd, Done };
+enum Step { ClickNew, NameProject, FillBox, StartCase, Refused, CheckNotStarted, StartPlain, WaitEnd, Done };
 
 struct Case {
     QString url;
@@ -54,7 +55,7 @@ struct Case {
 };
 
 HTTraQt *app;
-int step = ClickStart;
+int step = ClickNew;
 QElapsedTimer sinceStep;
 QList<Case> cases;
 int current = 0;
@@ -168,9 +169,14 @@ void checkLeftToRight(QWidget *box)
     }
 }
 
-void clickNext()
+void clickStart()
 {
     QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click);
+}
+
+QTextEdit *urlBox()
+{
+    return app->widgets[Options]->findChild<QTextEdit *>("textEdit");
 }
 
 void setAction(int action)
@@ -251,8 +257,8 @@ void tick(const QString &base, const QString &project)
     }
 
     switch (step) {
-    case ClickStart:
-        clickNext();
+    case ClickNew:
+        QTimer::singleShot(0, app->mirrorsPage()->newButton, &QAbstractButton::click);
         next();
         break;
 
@@ -260,7 +266,11 @@ void tick(const QString &base, const QString &project)
         if (app->currentTab == NewProject) {
             app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
             app->widgets[NewProject]->findChild<QComboBox *>("comboProjName")->setEditText("launchcheck");
-            clickNext();
+
+            if (!app->settleProject()) {
+                fail("the form refused the project");
+            }
+
             next();
         }
 
@@ -268,8 +278,7 @@ void tick(const QString &base, const QString &project)
 
     case FillBox:
         if (app->currentTab == Options) {
-            app->currentWorkDir = base; // page 2 of a new project reloads the stored base folder
-            QTextEdit *box = app->widgets[Options]->findChild<QTextEdit *>("textEdit");
+            QTextEdit *box = urlBox();
 
             if (bundleMode) { // as the browser login writes it
                 LoginBundle b;
@@ -310,14 +319,13 @@ void tick(const QString &base, const QString &project)
                 }
             }
 
-            clickNext();
             next();
         }
 
         break;
 
-    case ConfirmStart:
-        if (app->currentTab == Confirm) {
+    case StartCase:
+        if (app->currentTab == Options) {
             if (cases.isEmpty()) {
                 if (userdefMode) {
                     app->SetProfile("Build", cOptions::userStructureRow);
@@ -329,21 +337,31 @@ void tick(const QString &base, const QString &project)
                     app->SetProfile("WildCardFilters", plainRules);
                 }
 
-                clickNext();
+                clickStart();
                 next(WaitEnd);
                 break;
-            }
-
-            if (current > 0) { // as read from the project's winprofile.ini
-                app->SetProfile("CurrentUrl", cases[current].url);
             }
 
             if (!cases[current].rules.isEmpty()) {
                 app->SetProfile("WildCardFilters", cases[current].rules);
             }
 
-            setAction(cases[current].action);
-            clickNext();
+            if (current == 0) {
+                setAction(cases[current].action);
+                clickStart();
+            } else { // as read from the project's winprofile.ini, which the form's own check has not seen
+                app->SetProfile("CurrentUrl", cases[current].url);
+                app->SetProfile("CurrentAction", cases[current].action);
+                QTimer::singleShot(0, app, [] {
+                    app->currentTab = Confirm;
+                    app->activatePage(Progress);
+
+                    if (app->currentTab == Confirm) {
+                        app->currentTab = Options;
+                    }
+                });
+            }
+
             next();
         }
 
@@ -385,7 +403,7 @@ void tick(const QString &base, const QString &project)
 
             QTimer::singleShot(0, buttons.first(), &QAbstractButton::click);
             next(CheckNotStarted);
-        } else if (app->currentTab != Confirm) {
+        } else if (app->currentTab != Options) {
             fail("started with no message");
         }
 
@@ -393,25 +411,25 @@ void tick(const QString &base, const QString &project)
 
     case CheckNotStarted:
         if (messageBox() == nullptr && sinceStep.elapsed() > 500) {
-            if (app->currentTab != Confirm || QFile::exists(project + "/hts-cache/doit.log")) {
+            if (app->currentTab != Options || QFile::exists(project + "/hts-cache/doit.log")) {
                 fail("the mirror started");
             }
 
             current++;
-            next(current < cases.size() ? ConfirmStart : StartPlain);
+            next(current < cases.size() ? StartCase : StartPlain);
         }
 
         break;
 
     case StartPlain:
-        app->SetProfile("CurrentUrl", plain);
+        urlBox()->setPlainText(plain);
 
         if (!plainRules.isEmpty()) {
             app->SetProfile("WildCardFilters", plainRules);
         }
 
         setAction(0);
-        clickNext();
+        clickStart();
         next();
         break;
 
@@ -452,11 +470,11 @@ void tick(const QString &base, const QString &project)
             if (++asked == 1) {
                 answers->button(QDialogButtonBox::No)->click(); // at once, so the next tick cannot see this box again
                 QTimer::singleShot(500, app, [project] {
-                    if (app->currentTab != Confirm || QFile::exists(project + "/hts-cache/doit.log")) {
+                    if (app->currentTab != Options || QFile::exists(project + "/hts-cache/doit.log")) {
                         fail("the mirror started after No");
                     }
 
-                    clickNext();
+                    clickStart();
                 });
             } else {
                 answers->button(QDialogButtonBox::Yes)->click();

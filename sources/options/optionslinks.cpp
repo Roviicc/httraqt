@@ -36,6 +36,25 @@ optionsLinks::optionsLinks(QWidget* parent, Qt::WindowFlags fl)
     linksForm::checkKeepWww->setToolTip(this->dialog->translate(_KEEP_WWW_TIP));
     linksForm::checkKeepSlashes->setToolTip(this->dialog->translate(_KEEP_SLASHES_TIP));
     linksForm::checkKeepQueryOrder->setToolTip(this->dialog->translate(_KEEP_QUERY_ORDER_TIP));
+    arrange();
+}
+
+
+void optionsLinks::arrange()
+{
+    using F = Ui::linksForm;
+    startRows();
+    newCard();
+
+    for (QCheckBox *box : {F::label1023, F::label1022, F::label1021, F::label1024}) {
+        addSwitch(box);
+    }
+
+    newCard();
+
+    for (QCheckBox *box : {F::checkUtf8Links, F::checkKeepWww, F::checkKeepSlashes, F::checkKeepQueryOrder}) {
+        addSwitch(box);
+    }
 }
 
 void optionsLinks::initTextPoints()

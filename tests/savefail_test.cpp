@@ -23,6 +23,7 @@
 #include "buttonPanel.h"
 #include "ConfirmTab.h"
 #include "NewProjTab.h"
+#include "OptionsTab.h"
 #include "testperms.h"
 #include "check.h"
 #include "testdir.h"
@@ -100,10 +101,18 @@ int main(int argc, char **argv)
     expect(!QFile::exists(base + "/d/hts-cache/cookies.txt"), "and copies no cookies either");
 
     // "Save settings only" with a profile that is a link.
-    app->currentProject = "p";
-    static_cast<ConfirmTab *>(app->widgets[3])->radioSave->setChecked(true);
-    app->buttonsWidget->onNext();
-    expect(app->currentTab == 3 && toldNotSaved(linked), "Save settings only stays on its page after a refused save");
+    const auto fill = [app, base, chosen](const QString & name) {
+        app->restartWizard();
+        app->newProjAct->trigger();
+        app->newProjTab()->editBasePath->setText(base);
+        app->newProjTab()->comboProjName->setEditText(name);
+        app->optionsTab()->textEdit->setPlainText("http://127.0.0.1:9/");
+        expect(app->settleProject(), "the form takes the project");
+        app->SetProfile("CookiesFile", chosen);
+    };
+    fill("p");
+    app->buttonsWidget->onSave();
+    expect(app->currentTab == 2 && toldNotSaved(linked), "Save settings only stays on its page after a refused save");
     expect(!QFile::exists(base + "/index.html"), "a refused save builds no top index");
 
     expect(!app->saveOptionsTo(linked) && toldNotSaved(linked), "Save options as refuses a link");
@@ -140,20 +149,16 @@ int main(int argc, char **argv)
     expect(isPrivate(base + "/r/hts-cache/winprofile.ini"), "opening a project makes its profile private");
 
     // "Save settings only" and Start with a project that can be saved.
-    app->currentProject = "q";
-    app->currentTab = 3;
+    fill("q");
     expect(write(base + "/q/index.html", "<html></html>"), "the engine lists only a project with its own index");
-    app->buttonsWidget->onNext();
-    expect(app->currentTab == 0 && boxes.isEmpty(), "Save settings only goes back to the first page");
+    app->buttonsWidget->onSave();
+    expect(app->currentTab == 0 && boxes.isEmpty(), "Save settings only goes back to the list");
     expect(read(base + "/index.html").contains("q/index.html"), "and lists the project in the top index");
 
-    static_cast<ConfirmTab *>(app->widgets[3])->radioStart->setChecked(true);
-    app->SetProfile("CurrentUrl", QString("http://127.0.0.1:9/")); // the pages above read the empty form
-    app->SetProfile("CookiesFile", chosen);
     // A login bundle WinHTTrack left in the project folder turns re-login on.
     expect(write(base + "/q/site.hts", "# HTTrack bundle 1\ncookies\n"), "a login bundle in the project folder");
-    app->currentTab = 3;
-    app->activatePage(4);
+    fill("q");
+    app->buttonsWidget->onNext();
     expect(app->currentTab == 4 && boxes.isEmpty(), "Start launches a project that can be saved");
     expect(read(base + "/q/hts-cache/cookies.txt") == "cookie\n", "and copies its cookies");
     expect(app->bundleDir == base + "/q", "and finds the login bundle in the project folder");

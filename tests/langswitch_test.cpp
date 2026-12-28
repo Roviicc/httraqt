@@ -11,6 +11,7 @@
 #include <QTranslator>
 #include <QStandardPaths>
 #include "httraqt.h"
+#include "OptionsDialog.h"
 #include "usersettings.h"
 #include "qtcatalog.h"
 #include "qmwriter.h"
@@ -69,6 +70,11 @@ int main(int argc, char *argv[])
 
     if (cOptions::prOptions["AcceptLanguage"].toString() != "de, en, *") {
         std::printf("FAIL: the default Accept-Language is '%s'\n", qPrintable(cOptions::prOptions["AcceptLanguage"].toString()));
+        failures++;
+    }
+
+    if (OptionsDialog::changedOptions(app->uiAcceptLanguage()) != 0) {
+        std::printf("FAIL: the default Accept-Language of a German user counts as a changed option\n");
         failures++;
     }
 

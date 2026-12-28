@@ -46,6 +46,12 @@ QString description()
     return app->widgets[Options]->findChild<QLabel *>("label03_2")->text();
 }
 
+// The help of an action without the mode's name, which the box shows already.
+QString advice(int id)
+{
+    return app->translate(id).section("\n\n", 1).replace('\n', ' ').trimmed();
+}
+
 void makeProject(const QString &base, const QString &name, bool cache)
 {
     if (!QDir().mkpath(base + "/" + name + "/hts-cache")) {
@@ -133,7 +139,7 @@ int main(int argc, char **argv)
         for (int action = Update; action >= Download; action--) {
             combo()->setCurrentIndex(action);
 
-            if (description() != app->translate(help[action])) {
+            if (description().isEmpty() || description() != advice(help[action])) {
                 std::printf("action %d shows \"%s\"\n", action, qPrintable(description()));
                 fail("an action shows the help text of another one");
             }
@@ -156,7 +162,7 @@ int main(int argc, char **argv)
             fail("Download on a cached project did not become Update");
         }
 
-        if (description() != app->translate(_MOD05)) {
+        if (description() != advice(_MOD05)) {
             fail("the description did not follow the action the program set");
         }
 

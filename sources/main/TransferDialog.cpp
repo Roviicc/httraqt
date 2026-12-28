@@ -15,6 +15,7 @@
 #include "includes/TransferDialog.h"
 #include "includes/transferrow.h"
 #include "includes/translator.h"
+#include "includes/uikit.h"
 
 TransferDialog::TransferDialog(std::function<QVector<t_StatsBuffer>()> source, const QString &rowKey, QWidget *parent)
     : QDialog(parent), rows(source), key(rowKey)
@@ -31,7 +32,10 @@ TransferDialog::TransferDialog(std::function<QVector<t_StatsBuffer>()> source, c
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     buttons->button(QDialogButtonBox::Close)->setText(cTranslator::translate(_CLOSE));
 
+    styleButtons(buttons);
+    Theme::setType(text, Theme::Mono);
     QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->setSpacing(12);
     layout->addWidget(list);
     layout->addWidget(bar);
     layout->addWidget(new QLabel(cTranslator::translate(_MORE_INFO), this));

@@ -30,6 +30,7 @@ set(OPT_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsbrowser.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionslinks.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionslog.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsmime.h
+		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionspage.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsproxy.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsrulez.h
 		${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsspider.h
@@ -38,7 +39,6 @@ set(OPT_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/includes/optionsbrowser.h
 set(OPT_FORMS ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsBrowser.ui
 	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsBuild.ui
 	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/BuildStringDialog.ui
-	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsDialog.ui
 	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsExperts.ui
 	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsFlow.ui
 	      ${CMAKE_CURRENT_SOURCE_DIR}/forms/OptionsLimits.ui

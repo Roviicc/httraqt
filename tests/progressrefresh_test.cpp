@@ -47,29 +47,29 @@ int main(int argc, char **argv)
     app.SInfo.rate = 2 * 1024 * 1024;
     progress->inProcessRefresh();
 
-    expect(progress->i1->text(), "1h,02min03s", "elapsed time");
-    expect(progress->i4->text(), "3,00MiB/s (2,00MiB/s)", "current rate, then average");
-    expect(progress->i0->text(), "512,00KiB", "bytes saved under 1 MiB");
+    expect(progress->i1->text(), "1 h 2 min", "elapsed time");
+    expect(progress->i4->text(), "3.0 MiB/s", "current rate");
+    expect(progress->i0->text(), "512.0 KiB", "bytes saved under 1 MiB");
 
     app.SInfo.stat_time = 59;
     app.SInfo.irate = 1023;
     app.SInfo.rate = 12583;
     progress->inProcessRefresh();
 
-    expect(progress->i1->text(), "59s", "elapsed time under a minute");
-    expect(progress->i4->text(), "1023B/s (12,28KiB/s)", "rates under and above 1 KiB/s");
+    expect(progress->i1->text(), "59 s", "elapsed time under a minute");
+    expect(progress->i4->text(), "1023 B/s", "a rate under 1 KiB/s");
 
     // The row size and the window title use the engine's byte format: binary units, truncated.
     const struct {
         qint64 bytes;
         const char *text;
     } sizes[] = {
-        {999, "999B"},
-        {1000, "1000B"},
-        {1023, "1023B"},
-        {1024, "1,00KiB"},
-        {1000000, "976,56KiB"},
-        {1024 * 1024, "1,00MiB"},
+        {999, "999 B"},
+        {1000, "1000 B"},
+        {1023, "1023 B"},
+        {1024, "1.0 KiB"},
+        {1000000, "976.5 KiB"},
+        {1024 * 1024, "1.0 MiB"},
     };
     app.SInfo.lien_n = 3;
     app.SInfo.lien_tot = 11;
@@ -79,7 +79,7 @@ int main(int argc, char **argv)
         app.SInfo.stat_bytes = size.bytes;
         progress->inProcessRefresh();
 
-        QLabel *row = static_cast<QLabel *>(progress->progressSheet->cellWidget(0, 2));
+        QLabel *row = static_cast<QLabel *>(progress->progressSheet->cellWidget(0, ProgressTab::Size));
         expect(row->text(), size.text, "row size");
         QString title = app.translate(_MIRRINPROGRESS); // the title follows the UI language
         title.replace("%s,", "3/10,");
@@ -92,9 +92,9 @@ int main(int argc, char **argv)
     app.global_opt->state._hts_in_html_parsing = 1;
     app.global_opt->state._hts_in_html_done = 42;
     progress->inProcessRefresh();
-    QProgressBar *bar = static_cast<QProgressBar *>(progress->progressSheet->cellWidget(0, 1));
+    QProgressBar *bar = static_cast<QProgressBar *>(progress->progressSheet->cellWidget(0, ProgressTab::Progress));
     expect(QString::number(bar->value()) + "/" + QString::number(bar->maximum()), "42/100", "parse bar");
-    expect(static_cast<QLabel *>(progress->progressSheet->cellWidget(0, 0))->text(), "scanning", "parse row text");
+    expect(static_cast<QLabel *>(progress->progressSheet->cellWidget(0, ProgressTab::Operation))->text(), "scanning", "parse row text");
     app.global_opt->state._hts_in_html_parsing = 0;
 
     // Stop ends the mirror at once, so the status line must not invite a second press.

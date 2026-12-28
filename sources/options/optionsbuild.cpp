@@ -53,6 +53,26 @@ optionsBuild::optionsBuild(QWidget* parent, Qt::WindowFlags fl)
     connect(buildForm::label1030, &QCheckBox::toggled, this, &optionsBuild::updateCleanUrls);
     connect(buildForm::label1031, &QCheckBox::toggled, this, &optionsBuild::updateCleanUrls);
     updateCleanUrls();
+    arrange();
+}
+
+
+void optionsBuild::arrange()
+{
+    using F = Ui::buildForm;
+    startRows();
+    newCard();
+    addWideRow(F::label1192, F::label1045, F::label1209);
+    newCard();
+    addSwitch(F::label1030);
+    addSwitch(F::label1031);
+    addSwitch(F::checkCleanUrls);
+    addSwitch(F::checkKeepExtension);
+    newCard();
+
+    for (QCheckBox *box : {F::label1034, F::label1035, F::label1037, F::label1038, F::label1036}) {
+        addSwitch(box);
+    }
 }
 
 

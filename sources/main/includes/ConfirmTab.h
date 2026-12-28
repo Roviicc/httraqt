@@ -21,27 +21,49 @@
 #ifndef CONFIRMWIDGET_H
 #define CONFIRMWIDGET_H
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QLabel>
+#include <QPushButton>
 #include <QWidget>
 
 #include "httraqt.h"
-#include "ui_ConfirmTab.h"
 
 class HTTraQt;
+class QLineEdit;
+class QTimer;
+class RowCard;
+class SettingRow;
 
-class ConfirmTab: public QWidget, public Ui::ConfirmTab, public cTranslator
+class ConfirmTab: public QWidget, public cTranslator
 {
         Q_OBJECT
     public:
         ConfirmTab(QWidget *parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
         void translateTab();
-        /// Returns "-#u<seconds>" when HH holds a value, as WinHTTrack does, else an empty string.
+        /// Returns "-#u<seconds>" when On hold is on and HH holds a value, else an empty string.
         QString scheduleArgument() const;
         void clearSchedule();
+        /// Adds the rows for the start time to @p card.
+        void addRows(RowCard *card);
+        /// Returns the start time as "02:00", or "" when the mirror starts at once.
+        QString startTime() const;
 
-    private slots:
-        void onRadio(bool t);
+        QCheckBox *holdSwitch;
+        QLineEdit *labelHH;
+        QLineEdit *labelMM;
+        QLineEdit *labelSS;
+
+    signals:
+        void scheduleChanged();
 
     private:
+        /// Says how long the wait will be.
+        void updateWait();
+        SettingRow *holdRow;
+        SettingRow *timeRow;
+        QLabel *wait;
+        QTimer *clock;
         HTTraQt* mainWindow;
 };
 

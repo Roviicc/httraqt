@@ -21,6 +21,7 @@
 #include "includes/OptionsDialog.h"
 #include "includes/optionsspider.h"
 #include "../main/includes/httraqt.h"
+#include "../main/includes/icons.h"
 #include "includes/onewordfield.h"
 
 #include <QDir>
@@ -54,6 +55,36 @@ optionsSpider::optionsSpider(QWidget* parent, Qt::WindowFlags fl)
     connect(spiderForm::browseCookiesFile, &QToolButton::clicked, this, &optionsSpider::browseCookiesFile);
     connect(spiderForm::checkSitemap, &QCheckBox::toggled, this, &optionsSpider::sitemapToggled);
     sitemapToggled(spiderForm::checkSitemap->isChecked());
+    arrange();
+}
+
+
+void optionsSpider::arrange()
+{
+    using F = Ui::spiderForm;
+    startRows();
+    newCard();
+    addRow(F::label1245, F::label1238, 280);
+    addRow(F::label1256, F::label1033_2, 280);
+    addSwitch(F::label1239);
+    newCard();
+    addSwitch(F::label1237);
+    F::browseCookiesFile->setText(QString());
+    F::browseCookiesFile->setIcon(Icons::icon("folder-open"));
+    F::editCookiesFile->setPlaceholderText(this->dialog->translate(_UI_NO_FILE));
+    addWideRow(F::labelCookiesFile, F::editCookiesFile, F::browseCookiesFile);
+    newCard();
+    addSwitch(F::label1242);
+    addSwitch(F::label1243);
+    F::editHostAlias->setPlaceholderText(this->dialog->translate(_UI_EXAMPLE_ALIAS));
+    F::editHostAlias->setFixedHeight(Theme::scaled(64));
+    addWideRow(F::labelHostAlias, F::editHostAlias)->indent();
+    addSwitch(F::label1241);
+    addSwitch(F::label1240);
+    newCard();
+    addSwitch(F::checkSitemap);
+    F::editSitemapUrl->setPlaceholderText(this->dialog->translate(_UI_AUTOMATIC));
+    addRow(F::labelSitemapUrl, F::editSitemapUrl, 280)->indent();
 }
 
 

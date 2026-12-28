@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Xavier Roche
 
 // The start time fields act as in WinHTTrack: two digits each, -#u only when HH is set, values clamped,
-// kept by Back then Next, and cleared by Cancel.
+// kept when the project is renamed, and cleared by Cancel.
 
 #include "wizardtest.h"
 #include "ConfirmTab.h"
@@ -11,7 +11,7 @@ using namespace wizard;
 
 namespace
 {
-enum OwnStep { BackToOptions = MirrorStarted, NextAgain, CheckKept, CheckCleared, Done };
+enum OwnStep { CheckKept = MirrorStarted, CheckCleared, Done };
 
 ConfirmTab *confirm()
 {
@@ -60,12 +60,17 @@ void checkFields()
 void tick(const QString &url, const QString &base)
 {
     if (step < MirrorStarted) {
-        if (step == ConfirmStart && app->currentTab == Confirm) {
+        if (step == SetUrl && app->currentTab == Options) {
+            app->widgets[Options]->findChild<QTextEdit *>("textEdit")->setText(url);
             checkFields();
             argumentFor("8", "15", "30");
-            QTimer::singleShot(0, app->buttonsWidget->backButton, &QAbstractButton::click);
-            step = MirrorStarted;
-            sinceStep.restart();
+
+            if (app->buttonsWidget->nextButton->text() != "Start at 08:15:30") {
+                fail(qPrintable("the start button says: " + app->buttonsWidget->nextButton->text()));
+            }
+
+            nameProject(base, "renamed");
+            next();
         } else {
             fillWizard(url, base, "schedule", [](Page) {});
         }
@@ -78,26 +83,12 @@ void tick(const QString &url, const QString &base)
     }
 
     switch (step) {
-    case BackToOptions:
-        if (app->currentTab == Options) {
-            clickNext();
-        }
-
-        break;
-
-    case NextAgain:
-        if (app->currentTab == Confirm) {
-            next();
-        }
-
-        break;
-
     case CheckKept:
         if (confirm()->scheduleArgument() != "-#u29730") {
-            fail("Back then Next lost the start time");
+            fail("another project name lost the start time");
         }
 
-        QTimer::singleShot(0, app->buttonsWidget->stopButton, &QAbstractButton::click);
+        click(app->buttonsWidget->stopButton);
         next();
         break;
 

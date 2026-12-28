@@ -37,6 +37,8 @@ class optionsLinks : public OptionsPage, private Ui::linksForm
         optionsLinks(QWidget* parent = 0, Qt::WindowFlags fl = Qt::WindowType::Widget);
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 };
 
 #endif

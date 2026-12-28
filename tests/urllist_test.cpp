@@ -17,6 +17,7 @@
 #include <QTextEdit>
 #include <QTimer>
 #include "httraqt.h"
+#include "NewProjTab.h"
 #include "OptionsTab.h"
 #include "loginbundle.h"
 #include "check.h"
@@ -79,6 +80,7 @@ int main(int argc, char **argv)
     tab->label1286->clear();
     app->activatePage(2);
     tab->textEdit->setPlainText(" \n\t\n");
+    app->newProjTab()->comboProjName->setFocus();
     expect(app->focusWidget() != tab->textEdit, "the address box has no focus before Next");
     app->activatePage(3);
     expect(app->currentTab == 2 && boxes.isEmpty(), "Next refuses an empty box with no list file, and no dialog");

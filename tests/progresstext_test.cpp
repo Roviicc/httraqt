@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Xavier Roche
 
 #include <cstdio>
+#include <QLocale>
 #include "check.h"
 #include "progresstext.h"
 #include "translator.h"
@@ -16,26 +17,31 @@ static void expectText(const QString &got, const char *want)
 
 int main()
 {
-    expectText(byteCountText(999), "999B");
-    expectText(byteCountText(1000), "1000B");
-    expectText(byteCountText(1023), "1023B");
-    expectText(byteCountText(1024), "1,00KiB");
-    expectText(byteCountText(1000000), "976,56KiB");
-    expectText(byteCountText(1024 * 1024 - 1), "1023,99KiB"); // truncated, not rounded
-    expectText(byteCountText(1024 * 1024), "1,00MiB");
-    expectText(byteCountText(512 * 1024), "512,00KiB");
-    expectText(byteCountText(1536 * 1024), "1,50MiB");
-    expectText(byteCountText(5LL * 1024 * 1024 * 1024), "5,00GiB");
+    expectText(byteCountText(999), "999 B");
+    expectText(byteCountText(1000), "1000 B");
+    expectText(byteCountText(1023), "1023 B");
+    expectText(byteCountText(1024), "1.0 KiB");
+    expectText(byteCountText(1000000), "976.5 KiB");
+    expectText(byteCountText(1024 * 1024 - 1), "1023.9 KiB"); // truncated, not rounded
+    expectText(byteCountText(1024 * 1024), "1.0 MiB");
+    expectText(byteCountText(512 * 1024), "512.0 KiB");
+    expectText(byteCountText(1536 * 1024), "1.5 MiB");
+    expectText(byteCountText(5LL * 1024 * 1024 * 1024), "5.0 GiB");
 
-    expectText(elapsedTimeText(0), "0");
-    expectText(elapsedTimeText(45), "45s");
-    expectText(elapsedTimeText(3723), "1h,02min03s");
-    expectText(elapsedTimeText(90061), "1d,01h,01min01s");
+    expectText(elapsedTimeText(0), "0 s");
+    expectText(elapsedTimeText(45), "45 s");
+    expectText(elapsedTimeText(3723), "1 h 2 min");
+    expectText(elapsedTimeText(90061), "1 d 1 h");
 
-    expectText(transferRateText(500, 0), "500B/s (0B/s)");
-    expectText(transferRateText(12595, 10342), "12,29KiB/s (10,09KiB/s)");
-    // An average above 1 MiB/s must show, not drop to 0.
-    expectText(transferRateText(3 * 1024 * 1024, 2 * 1024 * 1024), "3,00MiB/s (2,00MiB/s)");
+    expectText(byteRateText(500), "500 B/s");
+    expectText(byteRateText(12595), "12.2 KiB/s");
+    expectText(byteRateText(3 * 1024 * 1024), "3.0 MiB/s");
+
+    // The decimal mark follows the user's locale.
+    const QLocale before;
+    QLocale::setDefault(QLocale(QLocale::German));
+    expectText(byteCountText(1536 * 1024), "1,5 MiB");
+    QLocale::setDefault(before);
 
     const QString shown = "shown before";
     const auto tr = cTranslator::translate;

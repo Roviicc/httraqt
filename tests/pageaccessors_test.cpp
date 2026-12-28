@@ -8,7 +8,7 @@
 #include <QDir>
 #include <QStandardPaths>
 #include "httraqt.h"
-#include "StartTab.h"
+#include "MirrorsPage.h"
 #include "NewProjTab.h"
 #include "OptionsTab.h"
 #include "ConfirmTab.h"
@@ -35,7 +35,7 @@ int main(int argc, char **argv)
     QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).removeRecursively(); // a clean run
     HTTraQt *app = new HTTraQt(0, Qt::Window);
 
-    expect(app, app->startTab(), 0, "startTab");
+    expect(app, app->mirrorsPage(), 0, "mirrorsPage");
     expect(app, app->newProjTab(), 1, "newProjTab");
     expect(app, app->optionsTab(), 2, "optionsTab");
     expect(app, app->confirmTab(), 3, "confirmTab");

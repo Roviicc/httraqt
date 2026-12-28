@@ -24,11 +24,16 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <QMimeData>
 
@@ -37,20 +42,102 @@
 #include "includes/projectfiles.h"
 #include "includes/usersettings.h"
 #include "includes/buttonPanel.h"
+#include "includes/uikit.h"
+
+
+// A field with its name above it.
+static QVBoxLayout *fieldColumn(QLabel *name, QWidget *field)
+{
+    QVBoxLayout *column = new QVBoxLayout;
+    column->setSpacing(6);
+    column->addWidget(name);
+    column->addWidget(field);
+    return column;
+}
 
 
 NewProjTab::NewProjTab(QWidget* parent, Qt::WindowFlags fl)
     : QWidget(parent, fl)
 {
-
-    setupUi(this);
-
     this->mainWindow = static_cast<HTTraQt*>(parent);
+    setObjectName("NewProjTab");
 
+    label01 = makeLabel(this, Theme::BodyStrong);
+    label02 = makeLabel(this, Theme::BodyStrong);
+    label03 = makeLabel(this, Theme::Small, Theme::TextSecondary, true);
+    label04 = makeLabel(this, Theme::BodyStrong);
+    savedIn = new ElidedLabel(this, Theme::Small, Theme::TextSecondary);
+    comboProjName = new QComboBox(this);
+    comboProjCat = new QComboBox(this);
+    editBasePath = new QLineEdit(this);
+    label1228 = makeButton(this, ButtonKind::IconOnly, "folder-open");
+
+    const QList<QPair<QWidget *, const char *> > names = {{label01, "label01"}, {label02, "label02"}, {label03, "label03"}, {label04, "label04"},
+        {comboProjName, "comboProjName"}, {comboProjCat, "comboProjCat"}, {editBasePath, "editBasePath"}, {label1228, "label1228"}, {savedIn, "savedIn"}
+    };
+
+    for (const QPair<QWidget *, const char *> &n : names) {
+        n.first->setObjectName(n.second);
+    }
+
+    for (QComboBox *box : {comboProjName, comboProjCat}) {
+        box->setEditable(true);
+        box->setInsertPolicy(QComboBox::NoInsert);
+        box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        box->setMinimumContentsLength(8);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    }
+
+    label01->setBuddy(comboProjName);
+    label02->setBuddy(comboProjCat);
+    label04->setBuddy(editBasePath);
+
+    QWidget *path = new QWidget(this);
+    QHBoxLayout *pathRow = new QHBoxLayout(path);
+    pathRow->setContentsMargins(0, 0, 0, 0);
+    pathRow->setSpacing(6);
+    pathRow->addWidget(editBasePath, 1);
+    pathRow->addWidget(label1228);
+
+    grid = new QGridLayout(this);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(0);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    QVBoxLayout *nameColumn = fieldColumn(label01, comboProjName);
+    nameColumn->addWidget(label03);
+    nameColumn->addStretch(1);
+    QVBoxLayout *categoryColumn = fieldColumn(label02, comboProjCat);
+    categoryColumn->addStretch(1);
+    QVBoxLayout *pathColumn = fieldColumn(label04, path);
+    pathColumn->addWidget(savedIn);
+    pathColumn->addStretch(1);
+    grid->addLayout(nameColumn, 0, 0);
+    grid->addLayout(categoryColumn, 0, 1);
+    grid->setRowMinimumHeight(1, 10);
+    grid->addLayout(pathColumn, 2, 0);
+
+    settle = new QTimer(this);
+    settle->setSingleShot(true);
+    settle->setInterval(400);
+    connect(settle, &QTimer::timeout, this, [this] {
+        if (namesSavedProject()) {
+            emit savedProjectNamed();
+        }
+    });
+
+    connect(editBasePath, &QLineEdit::textEdited, this, &NewProjTab::projectEdited);
     connect(editBasePath, &QLineEdit::textChanged, this, &NewProjTab::workDirChanged);
+    connect(editBasePath, &QLineEdit::textEdited, settle, qOverload<>(&QTimer::start));
     connect(comboProjName->lineEdit(), &QLineEdit::returnPressed, this, &NewProjTab::projectInfoEntered);
+    // The name shown before belongs to another project, so tell the window first.
+    connect(comboProjName, &QComboBox::activated, this, &NewProjTab::projectEdited);
     connect(comboProjName, &QComboBox::activated, this, &NewProjTab::projectInfoSelected);
+    connect(comboProjName, &QComboBox::activated, settle, [this] { settle->start(0); });
+    connect(comboProjName->lineEdit(), &QLineEdit::textEdited, this, &NewProjTab::projectEdited);
     connect(comboProjName->lineEdit(), &QLineEdit::textEdited, this, &NewProjTab::projectNameEdited);
+    connect(comboProjName->lineEdit(), &QLineEdit::textEdited, settle, qOverload<>(&QTimer::start));
     connect(comboProjName, &QComboBox::editTextChanged, this, &NewProjTab::updateNext);
     connect(comboProjCat->lineEdit(), &QLineEdit::textEdited, this, [this] { categoryEdited = true; });
     connect(comboProjCat, &QComboBox::activated, this, [this] { categoryEdited = true; });
@@ -59,17 +146,74 @@ NewProjTab::NewProjTab(QWidget* parent, Qt::WindowFlags fl)
 }
 
 
+void NewProjTab::setActionField(QWidget *field)
+{
+    grid->addWidget(field, 2, 1, Qt::AlignTop);
+}
+
+
 void NewProjTab::translateTab(void)
 {
-    label01->setText(translate(_PROJNAME));
-    label02->setText(translate(_PROJCAT));
-    label04->setText(translate(_BASEPATH));
-    groupBox->setTitle(translate(_INFO));
-    label03->setText(translate(_TYPENEWPROJ));
+    label01->setText(QString(translate(_PROJNAME)).remove(':'));
+    label02->setText(QString(translate(_PROJCAT)).remove(':'));
+    label04->setText(QString(translate(_BASEPATH)).remove(':'));
     comboProjName->setToolTip(translate(_PROJNAME_TIP));
+    comboProjName->lineEdit()->setPlaceholderText(translate(_PROJNAME_TIP));
     comboProjCat->setToolTip(translate(_PROJCAT_TIP));
+    comboProjCat->lineEdit()->setPlaceholderText(translate(_UI_NO_CATEGORY));
     editBasePath->setToolTip(translate(_BASEPATH_TIP));
     label1228->setToolTip(translate(_SELECT_PATH_TIP));
+    label1228->setAccessibleName(translate(_SELECTPATH));
+
+    if (label1228->icon().isNull()) {
+        label1228->setText("...");
+    }
+
+    updateSavedIn();
+}
+
+
+bool NewProjTab::hasName() const
+{
+    return !usableProjectName(editBasePath->text(), comboProjName->currentText()).isEmpty();
+}
+
+
+bool NewProjTab::namesSavedProject() const
+{
+    const QString base = editBasePath->text();
+    const QString name = usableProjectName(base, comboProjName->currentText());
+
+    if (name.isEmpty()) {
+        return false;
+    }
+
+    const QString profile = projectProfile(base + "/" + name);
+    return !profile.isEmpty() && QFileInfo(profile).size() > 0;
+}
+
+
+void NewProjTab::showPathError(const QString &text)
+{
+    setFieldError(editBasePath, !text.isEmpty());
+
+    if (text.isEmpty()) {
+        updateSavedIn();
+        return;
+    }
+
+    Theme::setTone(savedIn, Theme::Danger);
+    savedIn->setText(text);
+}
+
+
+void NewProjTab::updateSavedIn()
+{
+    setFieldError(editBasePath, false);
+    Theme::setTone(savedIn, Theme::TextSecondary);
+    const QString base = editBasePath->text();
+    const QString name = usableProjectName(base, comboProjName->currentText());
+    savedIn->setText(name.isEmpty() ? translate(_UI_OWN_FOLDER) : translate(_UI_SAVED_IN).arg(QDir::toNativeSeparators(base + "/" + name)));
 }
 
 
@@ -91,8 +235,8 @@ bool NewProjTab::testIt()
 
     if (verz.exists() == false) {
         if (verz.mkpath(baseDir) == false) {
-            MessageBox::exec(this, translate(_CREATEERR), translate(_CANOTCREATEDIR), QMessageBox::Critical);
-
+            showPathError(translate(_CANOTCREATEDIR));
+            editBasePath->setFocus();
             return (false);
         }
     }
@@ -115,8 +259,8 @@ bool NewProjTab::testIt()
 
     if (dr.exists() == false) {
         if (dr.mkpath(newPrDir) == false) {
-            MessageBox::exec(this, translate(_CREATEERR), translate(_CANOTCREATEDIR), QMessageBox::Critical);
-
+            showPathError(translate(_CANOTCREATEDIR));
+            editBasePath->setFocus();
             return false;
         }
     }
@@ -210,6 +354,7 @@ void NewProjTab::onBrowseProject()
         return;
     }
 
+    emit projectEdited();
     QDir dd(s);
 
     if (dd.exists() == false) {
@@ -222,13 +367,10 @@ void NewProjTab::onBrowseProject()
 
     editBasePath->setText(s);
 
-    mainWindow->dirView->reset();
-
-    mainWindow->dirView->setRootIndex(mainWindow->dModel.index(s));
-
     editedName = "";
 
     rebuildDirList();
+    settle->start(0);
 }
 
 
@@ -236,6 +378,7 @@ void NewProjTab::workDirChanged()
 {
     QString dr = editBasePath->text();
     QDir d(dr);
+    updateSavedIn();
 
     if (dr.isEmpty() || d.exists() == false) {
         return;
@@ -243,8 +386,7 @@ void NewProjTab::workDirChanged()
 
     mainWindow->currentWorkDir = dr;
     rebuildDirList();
-
-    mainWindow->dirView->setRootIndex(mainWindow->dModel.index(dr));
+    mainWindow->refreshMirrors();
 }
 
 void NewProjTab::projectInfoEntered()
@@ -309,18 +451,17 @@ void NewProjTab::clearEntry()
 
 void NewProjTab::updateNext()
 {
-    if (mainWindow->currentTab != 1) {
+    updateSavedIn();
+
+    if (mainWindow->currentTab < 1 || mainWindow->currentTab > 3) {
         return;
     }
 
-    const bool named = !usableProjectName(editBasePath->text(), comboProjName->currentText()).isEmpty();
-
-    if (!named) {
-        label03->setText(translate(_TYPENEWPROJ));
-        label01->setText(translate(_PROJNAME));
+    if (!hasName()) {
+        label03->hide();
     }
 
-    mainWindow->buttonsWidget->nextButton->setEnabled(named);
+    mainWindow->buttonsWidget->updateFooter();
 }
 
 void NewProjTab::projectNameEdited(const QString &typed)
@@ -335,25 +476,25 @@ void NewProjTab::projectNameEdited(const QString &typed)
     }
 
     showProjectInfo(name);
+
+    if (name != typed) {
+        label03->setText(translate(_UI_NAME_CLEANED));
+        label03->show();
+    }
 }
 
 void NewProjTab::showProjectInfo(const QString &typed)
 {
-    const QString name = usableProjectName(mainWindow->currentWorkDir, typed); // the project Next would open
+    const QString name = usableProjectName(mainWindow->currentWorkDir, typed); // the project that Start would use
     const QString dir = mainWindow->currentWorkDir + "/" + name;
     const QString profile = projectProfile(dir);
+    const bool saved = !name.isEmpty() && !profile.isEmpty() && QFileInfo(profile).size() > 0;
 
-    if (name.isEmpty()) {
-        label03->setText(translate(_TYPENEWPROJ));
-        label01->setText(translate(_PROJNAME));
-    } else if (!profile.isEmpty() && QFileInfo(profile).size() > 0) {
-        label03->setText(HTTraQt::profileValue(dir, "CurrentUrl"));
+    if (saved) {
         comboProjCat->setCurrentText(HTTraQt::profileValue(dir, "Category"));
-        label01->setText(translate(_PROJNAME));
-    } else {
-        label03->setText(translate(_NEWPROJECT));
-        label01->setText(translate(_NEWPROJNAME));
     }
+
+    label03->hide();
 }
 
 void NewProjTab::projectInfoSelected()
@@ -363,48 +504,6 @@ void NewProjTab::projectInfoSelected()
     editedName = temp;
 
     mainWindow->currentProject = temp;
-
-    QString fileName = mainWindow->currentWorkDir + "/" + temp;
-    const bool exists = !projectProfile(fileName).isEmpty();
-
-    if (exists == false) {
-        label03->setText(translate(_NEWPROJECT));
-
-    } else {
-        label03->setText(translate(_TYPENEWPROJ));
-    }
-
-    changeProjname(fileName);
-}
-
-void NewProjTab::changeProjname(QString stl)      //kompletter name
-{
-    bool found = false;
-    QString tempName;
-    //
-
-    if (stl.length() == 0 || stl.length() > HTS_URLMAXSIZE) {
-        label03->setText(translate(_TYPENEWPROJ));
-        label01->setText(translate(_PROJNAME));
-    } else {
-        tempName = projectProfile(stl);
-        found = !tempName.isEmpty() && QFileInfo(tempName).size() > 0;
-
-        if (found == false) {
-            label03->setText(translate(_NEWPROJECT));
-            label01->setText(translate(_NEWPROJNAME));
-        } else {
-            // Only shown, as in WinHTTrack: Next applies the profile, so loaded options survive a selection.
-            comboProjCat->setCurrentText(HTTraQt::profileValue(stl, "Category"));
-            label03->setText(HTTraQt::profileValue(stl, "CurrentUrl"));
-            label01->setText(translate(_PROJNAME));
-        }
-
-    }
-
+    showProjectInfo(temp);
     rebuildDirList();
 }
-
-
-
-

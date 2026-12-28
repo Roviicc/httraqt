@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <QPushButton>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFileInfo>

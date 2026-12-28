@@ -210,8 +210,8 @@ int main(int argc, char **argv)
     app->currentProject = "five"; // as a project opened earlier leaves it
     load(app, notProject + "/saved.opt");
     app->activatePage(1);
-    expect(page->comboProjName->currentText() == "five" && page->label03->text() == "http://five.example/"
-           && page->comboProjCat->currentText() == "Five", "the project page shows the last project's URL and category");
+    expect(page->comboProjName->currentText() == "five" && page->comboProjCat->currentText() == "Five",
+           "the form shows the last project's name and category");
     expect(depth(app) == 3, "showing the last project keeps the loaded options");
     page->comboProjName->setEditText("newsite2");
     app->activatePage(2);

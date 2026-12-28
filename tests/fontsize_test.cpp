@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Xavier Roche
 
-// With a 20 pt desktop font, the windows must use it, show each text widget at its full size and fit a 1366x768 screen.
+// With a 20 pt desktop font, the windows must follow it, show each text widget at its full size and fit a 1366x768 screen.
 
 #include <cstdio>
 #include <QAbstractButton>
@@ -10,7 +10,6 @@
 #include <QDir>
 #include <QFontInfo>
 #include <QFontMetrics>
-#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -20,7 +19,6 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QStyle>
 #include <QTabBar>
 #include <QTimer>
 #include <functional>
@@ -29,20 +27,18 @@
 #include "AboutDialog.h"
 #include "AcceptDialog.h"
 #include "BuildStringDialog.h"
-#include "ConfirmTab.h"
-#include "FinalTab.h"
 #include "InsertUrlDialog.h"
 #include "LinkDialog.h"
 #include "LogDialog.h"
-#include "NewProjTab.h"
+#include "MirrorHead.h"
 #include "OptionsDialog.h"
-#include "OptionsTab.h"
 #include "ProgressTab.h"
 #include "TransferDialog.h"
 #ifdef HTTRAQT_LOGIN_BROWSER_BUILT
 #include "browserlogin.h"
 #endif
-#include "fitscreen.h"
+#include "buttonPanel.h"
+#include "uikit.h"
 
 static const int pt = 20;
 static const QSize screenSize(1366, 768);
@@ -70,16 +66,17 @@ static void settle()
     }
 }
 
-// Is each shown text widget of @p top as large as its text needs, in the application font?
+// Is each shown text widget of @p top as large as its text needs, in a text style that follows the application font?
 static void checkShown(QWidget *top, const QString &where)
 {
     settle();
-    const int want = QApplication::font().pointSize();
+    const int want = QFontInfo(QApplication::font()).pixelSize();
     const QList<QWidget *> all = top->findChildren<QWidget *>();
 
     for (QWidget *w : all) {
         const QString what = where + "/" + w->objectName();
-        expect(w->font().pointSize() == want, what + " font", QString::number(w->font().pointSize()) + " pt");
+        // The text styles go from 11 to 22 units, where 13 is the body text.
+        expect(QFontInfo(w->font()).pixelSize() >= want * 0.8 && QFontInfo(w->font()).pixelSize() <= want * 1.75, what + " font", QString::number(QFontInfo(w->font()).pixelSize()) + " px of " + QString::number(want));
 
         if (!w->isVisibleTo(top) || w->objectName().startsWith("qt_")) {
             continue;
@@ -101,6 +98,11 @@ static void checkShown(QWidget *top, const QString &where)
         sized++;
         const QSize got = w->size();
         const QSize hint = w->sizeHint();
+
+        if (qobject_cast<ElidedLabel *>(w) != nullptr) { // it shortens its text and has a tip with all of it
+            expect(got.height() >= label->fontMetrics().height(), what + " height", sizeText(got));
+            continue;
+        }
 
         if (label && label->wordWrap()) {
             expect(got.height() >= label->heightForWidth(got.width()), what + " height",
@@ -155,45 +157,6 @@ static void checkNoScroll(QScrollArea *area, const QString &where)
     settle();
     expect(!area->verticalScrollBar()->isVisible() && !area->horizontalScrollBar()->isVisible(), where + " scrolls",
            QString("%1 in %2").arg(sizeText(area->widget()->size()), sizeText(area->viewport()->size())));
-}
-
-// Does the shown page in @p pages start at the top, with no spacer asking for height to sit under it?
-static void checkTop(QWidget *pages, const QString &where)
-{
-    settle();
-    const int margin = 2 * pages->style()->pixelMetric(QStyle::PM_LayoutTopMargin);
-    int top = pages->height();
-
-    for (QWidget *page : pages->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
-        for (QWidget *w : page->findChildren<QWidget *>()) {
-            if (w->isVisibleTo(pages) && !w->objectName().startsWith("qt_")) {
-                top = qMin(top, w->mapTo(page, QPoint(0, 0)).y());
-            }
-        }
-    }
-
-    expect(top <= margin, where + " top", QString("content starts at %1").arg(top));
-
-    for (QLayout *layout : pages->findChildren<QLayout *>()) {
-        for (int i = 0; i < layout->count(); i++) {
-            QSpacerItem *spacer = layout->itemAt(i)->spacerItem();
-
-            if (spacer != nullptr && (spacer->expandingDirections() & Qt::Vertical)) {
-                expect(spacer->sizeHint().height() == 0, where + " spacer", QString::number(spacer->sizeHint().height()));
-            }
-        }
-    }
-}
-
-// Do the fields in one column of an options page line up?
-static void checkColumn(QWidget *page, const QStringList &names)
-{
-    const int width = page->findChild<QWidget *>(names[0])->width();
-
-    for (const QString &name : names) {
-        const int w = page->findChild<QWidget *>(name)->width();
-        expect(w == width, page->objectName() + "/" + name + " column", QString("%1 != %2").arg(w).arg(width));
-    }
 }
 
 // Shows @p dialog, opened at the screen's corner when it is one that @p moves back onto the screen.
@@ -262,103 +225,19 @@ static void withHome(HTTraQt *app, const QString &home, const QString &where, co
     app->getLangTable();
 }
 
-// Shrinks the window of @p area past a corner of the screen, for the next fit to undo.
-static void unfit(QScrollArea *area)
+// Shows page @p page of the window as the mirror would, without starting one.
+static void showPage(HTTraQt *app, int page)
 {
-    static bool topLeft = false;
-    topLeft = !topLeft;
-    area->setMinimumSize(0, 0);
-    area->window()->resize(640, 480);
-    area->window()->move(topLeft ? QPoint(-300, -200) : QPoint(700, 280));
-    settle();
-}
+    app->activatePage(0);
 
-// Shows wizard page @p page as the mirror would, without starting one.
-static void showPage(HTTraQt *app, int page, bool fromUnfit = true)
-{
-    if (fromUnfit) {
-        unfit(app->pagesScroll);
-    }
-
-    if (page == 0 || page == 1 || page == 5) {
+    if (page == 1 || page == 5) {
         app->activatePage(page);
-    } else {
-        for (int j = 0; j < 6; j++) {
-            app->widgets[j]->setVisible(page == j);
-        }
-
-        fitScrollArea(app->pagesScroll);
-    }
-
-    // The page switch fits at once, from the new page's needs.
-    expect(app->pagesScroll->minimumWidth() >= app->groupMain->minimumSizeHint().width(), QString("page%1 first fit").arg(page),
-           QString("%1 < %2").arg(app->pagesScroll->minimumWidth()).arg(app->groupMain->minimumSizeHint().width()));
-    settle();
-    // A page must take the whole page area, not keep a fixed height.
-    expect(app->widgets[page]->height() == app->groupMain->layout()->contentsRect().height(), QString("page%1 height").arg(page),
-           QString("%1 != %2").arg(app->widgets[page]->height()).arg(app->groupMain->layout()->contentsRect().height()));
-}
-
-// Expects every row of @p grid in @p rows to be no taller than its tallest widget needs.
-static void checkRowsPacked(QGridLayout *grid, int rows, const QString &where)
-{
-    for (int r = 0; r < rows; r++) {
-        int need = 0;
-
-        for (int c = 0; c < grid->columnCount(); c++) {
-            if (QLayoutItem *item = grid->itemAtPosition(r, c)) {
-                const int w = item->geometry().width();
-                need = qMax(need, item->hasHeightForWidth() ? item->heightForWidth(w) : item->sizeHint().height());
-            }
-        }
-
-        expect(grid->cellRect(r, 0).height() <= need, QString("%1 row %2 packed").arg(where).arg(r),
-               QString("%1 > %2").arg(grid->cellRect(r, 0).height()).arg(need));
-    }
-}
-
-// Checks the WinHTTrack layout of the wizard page @p page, where the page has spare height.
-static void checkPageLayout(HTTraQt *app, int page, const QString &where)
-{
-    if (page == 1) {
-        NewProjTab *project = static_cast<NewProjTab *>(app->widgets[1]);
-        const int top = project->horizontalLayout->geometry().top() - project->gridLayout_2->geometry().top();
-        expect(top <= project->gridLayout_2->verticalSpacing(), where + " fields at the top", QString::number(top));
-        // Known spare height, so the check does not hang on the window's own size.
-        const QSize window = app->size();
-        const int before = project->height();
-        app->resize(window.width(), window.height() + 200);
-        settle();
-        const int spare = project->height() - before;
-        expect(spare >= 100, where + " page grows with the window", QString::number(spare));
-        expect(project->groupBox->height() >= project->groupBox->sizeHint().height() + spare / 2,
-               where + " Info box takes the free height", sizeText(project->groupBox->size()));
-        app->resize(window);
-        settle();
-#ifdef HTTRAQT_LOGIN_BROWSER_BUILT
-    } else if (page == 2) {
-        OptionsTab *urls = static_cast<OptionsTab *>(app->widgets[2]);
-        const QRect box = urls->textEdit->geometry();
-        QPushButton *button = urls->findChild<QPushButton *>("loginButton");
-        const QRect login = button ? button->geometry() : QRect();
-
-        expect(login.top() > box.bottom() && login.right() == box.right(), where + " login button under the URL box",
-               QString("%1,%2 vs %3,%4").arg(login.right()).arg(login.top()).arg(box.right()).arg(box.bottom()));
-#endif
     } else if (page == 4) {
-        checkRowsPacked(static_cast<ProgressTab *>(app->widgets[4])->gridLayout, 4, where + " counters");
-    } else if (page == 5) {
-        FinalTab *end = static_cast<FinalTab *>(app->widgets[5]);
-
-        const QRect log = end->label3->geometry();
-        const QRect browse = end->label4->geometry();
-        const int widest = qMax(end->label3->sizeHint().width(), end->label4->sizeHint().width());
-        // As in WinHTTrack, the two buttons share one size and sit on the left.
-        expect(log.size() == browse.size(), where + " end buttons share one size", sizeText(log.size()) + " vs " + sizeText(browse.size()));
-        expect(log.width() <= widest + 4, where + " end buttons keep their width", QString("%1 > %2").arg(log.width()).arg(widest));
-        expect(log.left() == browse.left() && log.left() <= end->layout()->contentsRect().left(), where + " end buttons on the left",
-               QString("%1, %2").arg(log.left()).arg(browse.left()));
+        app->currentTab = 4;
+        app->showRunning();
     }
+
+    settle();
 }
 
 static void setPointSize(int size)
@@ -401,105 +280,47 @@ int main(int argc, char *argv[])
     app->show();
     settle();
 
-    for (int i = 0; i < 6; i++) {
+    for (int i : {0, 1, 4, 5}) {
+        const QString where = QString("page%1").arg(i);
         showPage(app, i);
-        checkShown(app, QString("page%1").arg(i));
-        checkFits(app, QString("page%1").arg(i));
-        checkScroll(app->pagesScroll, QString("page%1").arg(i));
+        checkShown(app, where);
+        checkFits(app, where);
     }
 
-    // A mirror sets texts after the page is shown.
+    // The form scrolls, and its buttons stay in view.
+    showPage(app, 1);
+    expect(!app->pagesScroll->horizontalScrollBar()->isVisible(), "form scrolls across", sizeText(app->pagesScroll->widget()->size()));
+
+    for (QWidget *b : {app->buttonsWidget->stopButton, app->buttonsWidget->saveButton, app->buttonsWidget->nextButton}) {
+        expect(app->rect().contains(QRect(b->mapTo(app, QPoint(0, 0)), b->size())), "form button in view", b->objectName());
+    }
+
+    // Long numbers do not push the running page past the screen.
     showPage(app, 4);
     ProgressTab *progress = static_cast<ProgressTab *>(app->widgets[4]);
-    progress->l_rate->setText(progress->l_rate->text().repeated(2).remove(QRegularExpression("\\s")));
-    checkShown(app, "progress");
-    checkFits(app, "progress");
-    checkScroll(app->pagesScroll, "progress");
 
-    // A refit that does not grow the window leaves it where the user moved it.
-    app->move(-200, app->y());
-    settle();
-    const QPoint moved = app->pos();
-    const QSize fitted = app->pagesScroll->property("fittedMinimum").toSize();
-    progress->l_rate->setText("1");
-    settle();
-    expect(app->pagesScroll->property("fittedMinimum").toSize() != fitted, "progress refit", "did not run");
-    expect(app->pos() == moved, "progress refit position", QString("%1,%2").arg(app->x()).arg(app->y()));
-
-    // A wider page grows the window rather than taking the project tree's width.
-    showPage(app, 0, false);
-    const int tree = app->dirView->width();
-
-    for (int i = 1; i < 6; i++) {
-        showPage(app, i, false);
-        const bool full = app->frameGeometry().width() >= app->screen()->availableGeometry().width();
-        expect(app->dirView->width() >= tree || full, QString("page%1 tree").arg(i), QString("%1 < %2").arg(app->dirView->width()).arg(tree));
+    for (int i = 0; i < MirrorHead::StatCount; i++) {
+        progress->head->setStat(MirrorHead::Stat(i), "123456789 / 123456789");
     }
 
-    // Going back and forth to the ready page keeps the window on the screen, and its width after the first visit.
-    int ready = 0;
-
-    for (int i = 0; i < 4; i++) {
-        showPage(app, 3, false);
-        const int width = app->frameGeometry().width();
-        expect(width <= app->screen()->availableGeometry().width(), QString("ready visit %1 width").arg(i), QString::number(width));
-        expect(i == 0 || width == ready, QString("ready visit %1 grows").arg(i), QString("%1 != %2").arg(width).arg(ready));
-        ready = width;
-        showPage(app, 0, false);
-    }
-
-    // The "On hold" box keeps its fields under its label and leaves the free space below it.
-    showPage(app, 3, false);
-    {
-        ConfirmTab *confirm = static_cast<ConfirmTab *>(app->widgets[3]);
-        const int gap = confirm->labelHH->mapTo(confirm, QPoint(0, 0)).y() - confirm->label05->mapTo(confirm, QPoint(0, confirm->label05->heightForWidth(confirm->label05->width()))).y();
-        expect(gap >= 0 && gap <= confirm->label05->fontMetrics().height(), "on hold gap", QString::number(gap));
-        expect(2 * confirm->group02->height() < confirm->height(), "on hold height",
-               QString("%1 of %2").arg(confirm->group02->height()).arg(confirm->height()));
-    }
-
-    // A wide project tree must not push a full-width window past the screen.
-    app->resize(app->screen()->availableGeometry().width() - (app->frameGeometry().width() - app->width()), app->height());
-    app->move(app->screen()->availableGeometry().topLeft());
     settle();
-    app->splitter_2->setSizes({app->splitter_2->width() / 2, app->splitter_2->width() / 2});
-    settle();
-    showPage(app, 3, false);
-    checkFits(app, "wide tree");
+    checkFits(app, "long numbers");
 
     app->initOptions();
     {
         OptionsDialog dialog(app);
         dialog.show();
         settle();
-        QScrollArea *area = dialog.findChild<QScrollArea *>("widgetOptionsScroll");
-        dialog.tabBar->setCurrentIndex(dialog.tabBar->count() - 1);
+        QScrollArea *area = dialog.findChild<QScrollArea *>("pageScroll");
+        QTabBar *tabs = dialog.findChild<QTabBar *>("tabBar");
 
-        for (const char *name : {"tabRowFirst", "tabRowSecond"}) {
-            const QTabBar *row = dialog.findChild<QTabBar *>(name);
-
-            expect(row->sizeHint().width() <= row->width(), QString("options %1 shows its labels whole").arg(name),
-                   QString("%1 > %2").arg(row->sizeHint().width()).arg(row->width()));
-
-            for (int i = 0; i < row->count(); i++) {
-                expect(!row->isTabVisible(i) || row->rect().contains(row->tabRect(i)), "options tab " + row->tabText(i) + " is in view");
-            }
-        }
-
-        for (int i = 0; i < dialog.tabBar->count(); i++) {
-            const QString where = "options " + dialog.tabBar->tabText(i);
-            unfit(area);
-            dialog.tabBar->setCurrentIndex(i);
+        for (int i = 0; i < tabs->count(); i++) {
+            const QString where = "options " + tabs->tabText(i);
+            tabs->setCurrentIndex(i);
             checkShown(&dialog, where);
             checkFits(&dialog, where);
-            checkScroll(area, where);
-            expect(!area->horizontalScrollBar()->isVisible(), where + " scrolls across", "at the screen width");
+            expect(!area->horizontalScrollBar()->isVisible(), where + " scrolls across", sizeText(area->widget()->size()));
         }
-
-        checkColumn(dialog.findChild<QWidget *>("flowForm"), {"labelConn", "labelTimeout", "labelRetries", "label1055"});
-        checkColumn(dialog.findChild<QWidget *>("limitsForm"), {"comboMaxDep", "comboMaxExtDep", "editMaxHtml", "editMaxNHtml",
-                    "editMaxSize", "editPause", "comboMaxTime", "comboMaxTransf", "comboMaxConn", "comboMaxLinks"
-                                                                  });
     }
 
     {
@@ -541,11 +362,8 @@ int main(int argc, char *argv[])
     // At a common desktop size nothing scrolls, and the options keep one size from tab to tab.
     setPointSize(9);
 
-    for (int i = 0; i < 6; i++) {
-        showPage(app, i);
-        checkNoScroll(app->pagesScroll, QString("9 pt page%1").arg(i));
-        checkPageLayout(app, i, QString("9 pt page%1").arg(i));
-    }
+    showPage(app, 1);
+    checkNoScroll(app->pagesScroll, "9 pt form");
 
     {
         // A window that is large enough keeps its designed size.
@@ -586,22 +404,17 @@ int main(int argc, char *argv[])
         OptionsDialog dialog(app);
         dialog.show();
         settle();
-        QScrollArea *area = dialog.findChild<QScrollArea *>("widgetOptionsScroll");
+        QScrollArea *area = dialog.findChild<QScrollArea *>("pageScroll");
+        QTabBar *tabs = dialog.findChild<QTabBar *>("tabBar");
         const QSize start = dialog.size();
 
-        for (int i = 0; i < dialog.tabBar->count(); i++) {
-            const QString where = "9 pt options " + dialog.tabBar->tabText(i);
-            dialog.tabBar->setCurrentIndex(i);
-            checkNoScroll(area, where);
-            checkTop(area->widget(), where);
+        for (int i = 0; i < tabs->count(); i++) {
+            const QString where = "9 pt options " + tabs->tabText(i);
+            tabs->setCurrentIndex(i);
+            settle();
+            expect(!area->horizontalScrollBar()->isVisible(), where + " scrolls across", sizeText(area->widget()->size()));
             checkFits(&dialog, where);
             expect(dialog.size() == start, where + " size", sizeText(dialog.size()) + " != " + sizeText(start));
-
-            // The page, not the tabs or the buttons, takes the spare height.
-            for (QWidget *w : {static_cast<QWidget *>(dialog.buttonOk), dialog.findChild<QWidget *>("tabRowFirst"),
-                               dialog.findChild<QWidget *>("tabRowSecond")}) {
-                expect(w->height() <= w->sizeHint().height(), where + "/" + w->objectName() + " grows", sizeText(w->size()));
-            }
         }
     }
 

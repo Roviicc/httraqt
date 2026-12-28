@@ -42,6 +42,8 @@ class optionsProxy : public OptionsPage, private Ui::proxyForm
         void saveProxy(); // joins them back into the Proxy value, after getFromGUI()
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     protected slots:
         void hidePass(bool f);

@@ -29,12 +29,20 @@
 #include "../main/includes/httraqt.h"
 #include "includes/BuildStringDialog.h"
 #include "../main/includes/fitscreen.h"
+#include "../main/includes/uikit.h"
 
 
 BuildStringDialog::BuildStringDialog(QWidget *parent, const QString &text)
     : QDialog(parent)
 {
     setupUi(this);
+
+    layout()->setContentsMargins(20, 20, 20, 20);
+    Theme::setType(lineEdit, Theme::Mono);
+    Theme::setType(optionsLabel, Theme::BodyStrong);
+    setButtonKind(okButton, ButtonKind::Primary);
+    setButtonLarge(okButton);
+    setButtonLarge(pushButton);
 
     initTextPoints();
     lineEdit->setText(text);

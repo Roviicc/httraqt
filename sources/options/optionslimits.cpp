@@ -90,6 +90,33 @@ optionsLimits::optionsLimits(QWidget* parent, Qt::WindowFlags fl)
         setLimitValidator(*edit);
     }
     limitsForm::editPause->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]*"), limitsForm::editPause));
+    arrange();
+}
+
+
+void optionsLimits::arrange()
+{
+    using F = Ui::limitsForm;
+    startRows();
+    newCard();
+    addRow(F::label1141, F::comboMaxDep);
+    addRow(F::label1143, F::comboMaxExtDep);
+    newCard();
+    addRow(F::label1205, F::editMaxHtml, 160, F::labelMaxHtml);
+    addRow(F::label1209_2, F::editMaxNHtml, 160, F::labelMaxNHtml);
+    addRow(F::label1206, F::editMaxSize, 160, F::labelMaxSize);
+    addRow(F::label1210, F::editPause, 160, F::label65535_3_2);
+    newCard();
+    addRow(F::label1207, F::comboMaxTime, 160, F::label65535_3);
+    addRow(F::label1208, F::comboMaxTransf, 180, F::labelMaxTransf);
+    addRow(F::label1211, F::comboMaxConn);
+    addRow(F::label1212, F::comboMaxLinks);
+
+    for (QLineEdit *edit : {F::editMaxHtml, F::editMaxNHtml, F::editMaxSize, F::comboMaxTime->lineEdit()}) {
+        edit->setPlaceholderText(this->dialog->translate(_UI_NO_LIMIT));
+    }
+
+    F::editPause->setPlaceholderText(this->dialog->translate(_UI_NO_PAUSE));
 }
 
 

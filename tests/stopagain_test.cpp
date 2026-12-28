@@ -3,8 +3,9 @@
 
 // After a stopped mirror, a second mirror in the same window refreshes its progress and can be stopped.
 
-#include <QLabel>
 #include "wizardtest.h"
+#include "FinalTab.h"
+#include "MirrorHead.h"
 #include "ProgressTab.h"
 #include "stoprequest.h"
 
@@ -33,7 +34,7 @@ bool running()
 {
     const ProgressTab *progress = static_cast<ProgressTab *>(app->widgets[Progress]);
     return app->currentTab == Progress && mirrorStoppable(app->global_opt, app->termine, app->soft_term_requested)
-           && progress->l_process->text().endsWith(projects[round]);
+           && progress->head->title->text() == projects[round];
 }
 
 void tick(const QString &url, const QString &base)
@@ -46,8 +47,8 @@ void tick(const QString &url, const QString &base)
     } else if (step == WaitEnd && app->currentTab == Final) {
         if (round == 0) {
             round = 1;
-            QTimer::singleShot(0, app->buttonsWidget->nextButton, &QAbstractButton::click); // Finish, back to the start page
-            step = ClickStart;
+            QTimer::singleShot(0, static_cast<FinalTab *>(app->widgets[Final])->head->allButton, &QAbstractButton::click); // back to the list
+            step = ClickNew;
             sinceStep.restart();
         } else {
             done = true;

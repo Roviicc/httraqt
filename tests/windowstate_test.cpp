@@ -106,6 +106,21 @@ int main(int argc, char **argv)
     const QList<QAction *> tray = trayMenu != nullptr ? trayMenu->actions() : QList<QAction *>();
     check(tray.size() >= 3 && tray.mid(tray.size() - 3) == QList<QAction *> {w->aboutAct, w->pauseOptAct, w->findChild<QAction *>("trayExitAct")},
           "the tray menu does not end with About, Pause and Exit");
+    QAction *status = trayMenu != nullptr ? trayMenu->findChild<QAction *>("trayStatus") : nullptr;
+    check(status != nullptr && !status->isVisible() && !status->isEnabled(), "the tray menu has no hidden line for the running mirror");
+
+    if (status != nullptr) {
+        const int page = w->currentTab;
+        w->currentTab = HTTraQt::ProgressPage;
+        w->currentProject = "Example docs";
+        w->SInfo.lien_n = 214;
+        w->SInfo.lien_tot = 372;
+        emit w->findChild<QMenu *>("trayIconMenu")->aboutToShow();
+        check(status->isVisible() && status->text() == "Example docs: 214 of 371", "the tray menu does not say how far the mirror is");
+        w->currentTab = page;
+        w->currentProject.clear();
+    }
+
     w->setWindowState(Qt::WindowMaximized | Qt::WindowMinimized);
     w->hide();
     QMetaObject::invokeMethod(w, "restoreWindow");
@@ -121,17 +136,11 @@ int main(int argc, char **argv)
     w->resize(w->minimumSizeHint() + QSize(40, 30));
     QApplication::processEvents();
     const QSize size = w->size();
-    QList<int> panes = w->splitter_2->sizes();
-    const int treeWidth = panes.value(0) + 20;
-    panes[1] -= 20;
-    panes[0] = treeWidth;
-    w->splitter_2->setSizes(panes);
     closeWindow(w);
 
     w = open();
     check(!w->isMaximized(), "a window closed at normal size reopens maximized");
     check(w->size() == size, "a window closed at normal size does not keep its size");
-    check(w->splitter_2->sizes().value(0) == treeWidth, "the tree pane does not keep its width");
     w->showMaximized();
     QApplication::processEvents();
     QMetaObject::invokeMethod(w, "sessionEnding");
@@ -160,14 +169,7 @@ int main(int argc, char **argv)
     check(!w->isMaximized() && w->size() == oldSize, "the size saved by an older version is lost");
     check(w->pos() == oldPos, "the position saved by an older version is lost");
 
-    // A page collapsed in a saved state, as an earlier build allowed, must come back.
-    w->splitter_2->setCollapsible(1, true);
-    w->splitter_2->setSizes({w->width(), 0});
-    check(w->splitter_2->sizes().value(1) == 0, "the page did not collapse before exit");
     closeWindow(w);
-    w = open();
-    QApplication::processEvents();
-    check(w->splitter_2->sizes().value(1) > 0, "a page collapsed at exit stays hidden");
 
     if (failures == 0) {
         std::printf("windowstate: all checks passed\n");

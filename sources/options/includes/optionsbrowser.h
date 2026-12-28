@@ -39,6 +39,8 @@ class optionsBrowser : public OptionsPage, private Ui::browserForm
         void saveAccept(); // to the profile, with getFromGUI()
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     protected:
         void selectOnCombo(QComboBox &cb, QStringList &sl, QString vari);

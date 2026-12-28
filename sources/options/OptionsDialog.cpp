@@ -45,6 +45,10 @@
 #include <QSize>
 #include <QStringList>
 #include <QTextEdit>
+#include <QHBoxLayout>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QVBoxLayout>
 #include <QTimer>
 #include "includes/textlines.h"
 
@@ -54,6 +58,8 @@
 #include "../main/includes/usersettings.h"
 #include "includes/OptionsDialog.h"
 #include "includes/limitfield.h"
+#include "../main/includes/SettingsFrame.h"
+#include "../main/includes/Sidebar.h"
 #include "../main/includes/fitscreen.h"
 #include "../main/includes/liveedit.h"
 
@@ -75,102 +81,139 @@ static QString savedText(const QTextEdit *box)
 }
 
 
-// WinHTTrack's tab order. The first row holds the first seven tabs and the second row the other four.
-static const int firstRowTabs = 7;
-
 int OptionsDialog::headers[OPTION_SITES] = {_PROXY, _SCANRULEZ, _LIMITS, _FLOWCONTROL, _LINKS, _BUILD, _SPIDER,
                                             _MIMETYPES, _BROWSERID, _LOGINDEX, _EXPERTS
                                            };
 
+// The list on the left, in groups by what the user wants to change.
+static const struct {
+    int group; ///< the heading above, or -1
+    int page;  ///< the number in WinHTTrack's tab order
+    const char *icon;
+} sideList[OPTION_SITES] = {{_UI_GROUP_COPY, 1, "filter"}, {-1, 2, "limits"}, {-1, 4, "link"}, {-1, 6, "spider"},
+    {_UI_GROUP_SAVED, 5, "build"}, {-1, 7, "mime"}, {-1, 9, "log"}, {_UI_GROUP_CONNECTION, 3, "flow"}, {-1, 0, "proxy"}, {-1, 8, "browser"},
+    {_UI_GROUP_ADVANCED, 10, "experts"}
+};
+
+// The profile keys of each page, to count what the user changed.
+static const char *const pageKeys[OPTION_SITES] = {
+    "Proxy Port ProxyType UseHTTPProxyForFTP",
+    "WildCardFilters",
+    "Depth ExtDepth MaxTime MaxRate MaxConn MaxLinks MaxHtml MaxOther MaxAll MaxWait",
+    "Sockets TimeOut Retry RateOut RemoveTimeout RemoveRateout KeepAlive CheckCert NoCompression IPVersion Mptcp BindAddress PauseFiles MaxRetryAfter",
+    "ParseAll Near Test HTMLFirst Utf8Conversion KeepWww KeepSlashes KeepQueryOrder",
+    "Build BuildString Dos ISO9660 NoErrorPages NoExternalPages NoPwdInPages NoQueryStrings NoPurgeOldFiles CleanUrls KeepExtension",
+    "TolerantRequests HTTP10 UpdateHack CheckType FollowRobotsTxt ParseJava CookiesFile Sitemap SitemapUrl HostAlias Cookies URLHack",
+    "MIMEDefsExt1 MIMEDefsExt2 MIMEDefsExt3 MIMEDefsExt4 MIMEDefsExt5 MIMEDefsExt6 MIMEDefsExt7 MIMEDefsExt8",
+    "BrowserName BrowserID osID BrowserHeaders FromEmail AcceptLanguage OtherHeaders DefaultReferer Footer",
+    "StoreAllInCache NoRecatch Warc WarcFile WarcCdx Wacz WarcMaxSize Log LogType BuildTopIndex Index WordIndex MailIndex SingleFile SingleFileMaxSize Changes Manifest Events",
+    "Travel GlobalTravel RewriteLinks StripQuery DebugMode TypeCheck Cache PrimaryScan",
+};
+
+
+int OptionsDialog::changedOn(int n, const QString &uiLanguages)
+{
+    int changed = 0;
+
+    for (const QString &key : QString(pageKeys[n]).split(' ')) {
+        const QVariant now = prOptions.value(key);
+        const QString usual = key == QLatin1String("AcceptLanguage") ? uiLanguages : defaultOption(key).toString();
+        changed += now.isValid() && now.toString().simplified() != usual.simplified();
+    }
+
+    return changed;
+}
+
+
+int OptionsDialog::changedOptions(const QString &uiLanguages)
+{
+    int changed = 0;
+
+    for (int n = 0; n < OPTION_SITES; n++) {
+        changed += changedOn(n, uiLanguages);
+    }
+
+    return changed;
+}
+
+
 OptionsDialog::OptionsDialog(QWidget* parent, Qt::WindowFlags fl)
     : QDialog(parent, fl)
 {
-    setupUi(this);
-
+    setObjectName("OptionsDialog");
     this->mainWindow = static_cast<HTTraQt*>(parent);
-    pagesScroll = wrapInScrollArea(widgetOptions);
+    QVBoxLayout *all = new QVBoxLayout(this);
+    all->setContentsMargins(0, 0, 0, 0);
+    frame = new SettingsFrame(this);
+    all->addWidget(frame);
+    frame->backButton->setText(translate(_UI_BACK_PROJECT));
+    connect(frame->backButton, &QPushButton::clicked, this, &OptionsDialog::reject);
+    frame->searchEdit->show();
+    frame->searchEdit->setPlaceholderText(translate(_UI_SEARCH_OPTIONS));
+    frame->searchEdit->setAccessibleName(translate(_UI_SEARCH_OPTIONS));
+    connect(frame->searchEdit, &QLineEdit::textChanged, this, &OptionsDialog::search);
+    foundLabel = makeLabel(this, Theme::Title);
+    foundLabel->setObjectName("foundLabel");
+    foundLabel->hide();
+    frame->column->addWidget(foundLabel);
 
     _tabTextInfos.clear();
+    tabBar = new QTabBar(this);
+    tabBar->setObjectName("tabBar");
+    tabBar->hide();
 
     for (int i = 0; i < OPTION_SITES; i++) {
         tabBar->insertTab (i, translate(headers[i]));
     }
 
-    connect(tabBar, &QTabBar::currentChanged, this, &OptionsDialog::switchPages);
-
-    tabBar->hide();
-    verticalLayout->setSpacing(0); // the two rows touch, as in WinHTTrack
-
-    for (int r = 0; r < 2; r++) {
-        QTabBar *row = new QTabBar(this);
-        row->setObjectName(r == 0 ? "tabRowFirst" : "tabRowSecond");
-        row->setExpanding(true);
-        row->setElideMode(Qt::ElideRight); // past the screen width, tabs shorten their text rather than scroll
-
-        for (int i = r * firstRowTabs; i < (r == 0 ? firstRowTabs : OPTION_SITES); i++) {
-            row->addTab(tabBar->tabText(i));
+    for (const auto &line : sideList) {
+        if (line.group != -1) {
+            frame->addGroup(translate(line.group));
         }
 
-        // The row that does not hold the selected tab sits on this hidden tab, so it shows none selected.
-        row->setTabVisible(row->addTab(QString()), false);
-        connect(row, &QTabBar::currentChanged, this, [this, r, row](int i) {
-            if (i < row->count() - 1) {
-                tabBar->setCurrentIndex(r * firstRowTabs + i);
-            }
-        });
-        tabRows[r] = row;
-        verticalLayout->addWidget(row);
+        frame->addPage(line.icon, translate(headers[line.page]))->setObjectName("page" + QString::number(line.page));
     }
 
-    connect(tabBar, &QTabBar::currentChanged, this, &OptionsDialog::syncTabRows);
-    syncTabRows(tabBar->currentIndex());
+    connect(frame, &SettingsFrame::pageRequested, this, [this](int n) {
+        frame->searchEdit->clear();
+        showPage(sideList[n].page);
+    });
+    connect(tabBar, &QTabBar::currentChanged, this, &OptionsDialog::switchPages);
+
+    QHBoxLayout *footer = frame->addFooter();
+    pushDefault = makeButton(this, ButtonKind::Ghost);
+    buttonHelp = makeButton(this, ButtonKind::Ghost);
+    buttonCancel = makeButton(this, ButtonKind::Outline);
+    buttonOk = makeButton(this, ButtonKind::Primary);
+    pushDefault->setObjectName("pushDefault");
+    buttonHelp->setObjectName("buttonHelp");
+    buttonCancel->setObjectName("buttonCancel");
+    buttonOk->setObjectName("buttonOk");
+    footer->addWidget(pushDefault);
+    footer->addWidget(buttonHelp);
+    footer->addStretch(1);
+    footer->addWidget(buttonCancel);
+    footer->addWidget(buttonOk);
+
+    for (QPushButton *b : {pushDefault, buttonHelp, buttonCancel, buttonOk}) {
+        setButtonLarge(b);
+        b->setAutoDefault(false);
+    }
+
+    buttonOk->setDefault(true);
 
     pBuild = new optionsBuild(this);
-    gridWidget->addWidget(pBuild);
-
     pBrowser = new optionsBrowser(this);
-    gridWidget->addWidget(pBrowser);
-
     pFlow = new optionsFlow(this);
-    gridWidget->addWidget(pFlow);
-
     pLimits = new optionsLimits(this);
-    gridWidget->addWidget(pLimits);
-
     pLinks = new optionsLinks(this);
-    gridWidget->addWidget(pLinks);
-
     pProxy = new optionsProxy(this);
-    gridWidget->addWidget(pProxy);
-
     pRulez = new optionsRulez(this);
-    gridWidget->addWidget(pRulez);
-
     pExperts = new optionsExperts(this);
-    gridWidget->addWidget(pExperts);
-
     pLog = new optionsLog(this);
-    gridWidget->addWidget(pLog);
-
     pSpider = new optionsSpider(this);
-    gridWidget->addWidget(pSpider);
-
     pMime = new optionsMime(this);
-    gridWidget->addWidget(pMime);
-
     initOptionsDialog();
-
-    QSettings s = userSettings();
-    QPoint pos = s.value("posSettings", QPoint(200, 200)).toPoint();
-    QSize size = s.value("sizeSettings", QSize(700, 550)).toSize();
-    // Open wide enough for the widest tab row, as far as the screen allows. The style sets the tab font on polish.
-    ensurePolished();
-    const QMargins m = gridLayout->contentsMargins();
-    const int rows = qMax(tabRows[0]->sizeHint().width(), tabRows[1]->sizeHint().width()) + m.left() + m.right();
-    const QScreen *where = QGuiApplication::screenAt(pos) != nullptr ? QGuiApplication::screenAt(pos) : screen();
-    size.setWidth(qMax(size.width(), qMin(rows, where->availableGeometry().width())));
-    resize(size);
-    move(pos);
 
     connect(buttonOk, &QPushButton::clicked, this, &OptionsDialog::onOk);
     connect(buttonCancel, &QPushButton::clicked, this, &OptionsDialog::reject);
@@ -180,7 +223,9 @@ OptionsDialog::OptionsDialog(QWidget* parent, Qt::WindowFlags fl)
     buttonCancel->setText(translate(_CANCEL));
     buttonHelp->setText(translate(_HELP));
     pushDefault->setText(translate(_SAVEDEF));
-    setWindowTitle(translate(_PROJECT_OPTIONS));
+    const bool live = this->mainWindow->global_opt != nullptr;
+    setWindowTitle(translate(live ? _MODIFYOPT : _PROJECT_OPTIONS));
+    frame->setPath(this->mainWindow->currentProject, windowTitle());
     connect(buttonHelp, &QPushButton::clicked, this, &OptionsDialog::onHelp);
     QAction *help = new QAction(this);
     help->setShortcut(QKeySequence(Qt::Key_F1));
@@ -189,24 +234,115 @@ OptionsDialog::OptionsDialog(QWidget* parent, Qt::WindowFlags fl)
 
     pages = {pProxy, pRulez, pLimits, pFlow, pLinks, pBuild, pSpider, pMime, pBrowser, pLog, pExperts};
 
-    for (QWidget *page : pages) {
+    for (int i = 0; i < OPTION_SITES; i++) {
         // A fixed minimum would hide from the layout what the page's text needs.
-        page->setMinimumSize(0, 0);
-        page->adjustSize();
+        pages[i]->setMinimumSize(0, 0);
+        pages[i]->setTitle(translate(headers[i]));
+        pages[i]->setWindowTitle(translate(headers[i]));
     }
 
-    update();
+    for (const auto &line : sideList) { // a search shows the pages in the order of the list
+        frame->column->addWidget(pages[line.page]);
+    }
 
+    frame->column->addStretch(1);
     pBuild->watchCleanUrlsConflicts();
     setToGUI();
     rulesAtOpen = savedText(pRulez->findChild<QTextEdit *>("scanList"));
 
-    if (this->mainWindow->global_opt != nullptr) {
+    if (live) {
         pRulez->findChild<QLabel *>("labelExt")->setText(translate(_LIVE_RULES));
         greyNonLivePages();
     }
 
-    emit switchPages(0);
+    for (OptionsPage *page : pages) {
+        page->refreshRows();
+    }
+
+    countTimer = new QTimer(this);
+    countTimer->setSingleShot(true);
+    countTimer->setInterval(150);
+    connect(countTimer, &QTimer::timeout, this, &OptionsDialog::countChanges);
+
+    for (OptionsPage *page : pages) {
+        for (QWidget *w : page->findChildren<QWidget *>()) {
+            if (QAbstractButton *box = qobject_cast<QCheckBox *>(w)) {
+                connect(box, &QAbstractButton::toggled, countTimer, qOverload<>(&QTimer::start));
+            } else if (QComboBox *combo = qobject_cast<QComboBox *>(w)) {
+                connect(combo, &QComboBox::currentTextChanged, countTimer, qOverload<>(&QTimer::start));
+            } else if (QLineEdit *edit = qobject_cast<QLineEdit *>(w)) {
+                connect(edit, &QLineEdit::textChanged, countTimer, qOverload<>(&QTimer::start));
+            } else if (QTextEdit *text = qobject_cast<QTextEdit *>(w)) {
+                connect(text, &QTextEdit::textChanged, countTimer, qOverload<>(&QTimer::start));
+            } else if (QPlainTextEdit *plain = qobject_cast<QPlainTextEdit *>(w)) {
+                connect(plain, &QPlainTextEdit::textChanged, countTimer, qOverload<>(&QTimer::start));
+            }
+        }
+    }
+
+    countChanges();
+    showPage(RulesPage);
+
+    QSettings s = userSettings();
+    resize(s.value("sizeSettings", QSize(Theme::scaled(1000), Theme::scaled(720))).toSize());
+
+    if (s.contains("posSettings")) {
+        move(s.value("posSettings").toPoint());
+    }
+
+    fitWindow(this);
+}
+
+
+void OptionsDialog::countChanges()
+{
+    // Reads the fields as OK does, then takes the project's own values back.
+    const QMap<QString, QVariant> project = prOptions;
+    getFromGUI();
+
+    for (int i = 0; i < OPTION_SITES; i++) {
+        const int changed = changedOn(sideList[i].page, mainWindow->uiAcceptLanguage());
+        frame->page(i)->setCount(changed > 0 ? changed : -1);
+    }
+
+    prOptions = project;
+}
+
+
+void OptionsDialog::showPage(int n)
+{
+    if (tabBar->currentIndex() == n) {
+        switchPages(n);
+    } else {
+        tabBar->setCurrentIndex(n);
+    }
+}
+
+
+void OptionsDialog::search(const QString &text)
+{
+    const QString what = text.trimmed();
+
+    if (what.isEmpty()) {
+        foundLabel->hide();
+        switchPages(tabBar->currentIndex());
+        return;
+    }
+
+    int found = 0;
+    frame->setCurrent(-1);
+
+    for (OptionsPage *page : pages) {
+        const int here = page->search(what);
+        page->setHeadingSmall(true);
+        page->setVisible(here > 0);
+        found += here;
+    }
+
+    foundLabel->setText(found == 0 ? translate(_UI_FOUND_NONE).arg(what) : found == 1 ? translate(_UI_FOUND_ONE).arg(what)
+                        : translate(_UI_FOUND_OPTIONS).arg(QString::number(found), what));
+    foundLabel->show();
+    frame->column->setSpacing(24);
 }
 
 
@@ -246,36 +382,6 @@ void OptionsDialog::greyNonLivePages()
             }
         }
     }
-}
-
-
-void OptionsDialog::fitPages()
-{
-    fitScrollArea(pagesScroll);
-
-    if (openHeightSet) {
-        return;
-    }
-
-    // Open as tall as the tallest page, so the height stays the same from tab to tab.
-    openHeightSet = true;
-    QTimer::singleShot(0, this, [this]() {
-        if (!isVisible()) {
-            return;
-        }
-
-        const QMargins m = widgetOptions->layout()->contentsMargins();
-        const int width = widgetOptions->width() - m.left() - m.right();
-        int tallest = 0;
-
-        for (QWidget *page : pages) {
-            tallest = qMax(tallest, page->hasHeightForWidth() ? page->heightForWidth(width) : page->minimumSizeHint().height());
-        }
-
-        widgetOptions->setMinimumHeight(tallest + m.top() + m.bottom());
-        fitScrollArea(pagesScroll);
-        widgetOptions->setMinimumHeight(0);
-    });
 }
 
 
@@ -594,25 +700,6 @@ void OptionsDialog::onHelp()
 }
 
 
-void OptionsDialog::syncTabRows(int n)
-{
-    if (n == -1 || n != tabBar->currentIndex()) { // a refused page switch already went back
-        return;
-    }
-
-    const int active = n < firstRowTabs ? 0 : 1;
-
-    for (int r = 0; r < 2; r++) {
-        const QSignalBlocker block(tabRows[r]);
-        tabRows[r]->setCurrentIndex(r == active ? n - r * firstRowTabs : tabRows[r]->count() - 1);
-    }
-
-    // As in a Windows tab control, the row of the selected tab sits next to the page.
-    verticalLayout->removeWidget(tabRows[active]);
-    verticalLayout->addWidget(tabRows[active]);
-}
-
-
 void OptionsDialog::switchPages(int n)
 {
     if (n == -1) {
@@ -621,22 +708,32 @@ void OptionsDialog::switchPages(int n)
 
     // As in WinHTTrack, the Scan Rules page cannot be left while it holds rules the mirror would refuse.
     if (shownPage >= 0 && pages[shownPage] == pRulez && pages[n] != pRulez && liveRulesRefused()) {
-        return; // liveRulesRefused() selected the page again
+        for (int i = 0; i < OPTION_SITES; i++) { // liveRulesRefused() selected the page again, so mark it in the list too
+            if (sideList[i].page == RulesPage) {
+                frame->setCurrent(i);
+            }
+        }
+
+        return;
     }
 
     shownPage = n;
+    foundLabel->hide();
+    frame->column->setSpacing(0);
 
     for (int i = 0; i < OPTION_SITES; i++) {
-        if (i == n) {
-            pages[i]->show();
-            continue;
-        }
-
-        pages[i]->hide();
+        pages[i]->search(QString());
+        pages[i]->setHeadingSmall(false);
+        pages[i]->setVisible(i == n);
     }
 
-    // A page can need more room once shown, for example with a CJK font.
-    fitPages();
+    for (int i = 0; i < OPTION_SITES; i++) {
+        if (sideList[i].page == n) {
+            frame->setCurrent(i);
+        }
+    }
+
+    frame->scroll->verticalScrollBar()->setValue(0);
 }
 
 
@@ -682,14 +779,19 @@ void OptionsDialog::showRefused(QWidget *page, QWidget *field, int message)
         return;
     }
 
+    frame->searchEdit->clear();
     field->setFocus();
+
+    if (OptionRow *row = pages[index]->rowOf(field)) {
+        row->showError(translate(message));
+        frame->scroll->ensureWidgetVisible(row);
+    }
 
     if (QLineEdit *edit = qobject_cast<QLineEdit *>(field)) {
         edit->selectAll();
     }
 
     QApplication::beep();
-    MessageBox::exec(this, translate(_ERR), translate(message), QMessageBox::Warning);
 }
 
 
@@ -724,6 +826,7 @@ bool OptionsDialog::liveRulesRefused()
 
     pRulez->findChild<QLabel *>("labelExt")->setText(translate(_LIVE_RULES_BAD) + (bad.isEmpty() ? QString() : "\n" + bad));
     tabBar->setCurrentIndex(std::find(pages.begin(), pages.end(), pRulez) - pages.begin());
+    pRulez->showText(true);
     rules->setFocus();
     QApplication::beep();
     return true;

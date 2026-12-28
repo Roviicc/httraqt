@@ -62,7 +62,7 @@ void tick(const QString &url, const QString &base)
 
         const int left = title.mid(prefix.size()).section(' ', 0, 0).toInt();
         ProgressTab *progress = static_cast<ProgressTab *>(app->widgets[Progress]);
-        QProgressBar *bar = static_cast<QProgressBar *>(progress->progressSheet->cellWidget(0, 1));
+        QProgressBar *bar = static_cast<QProgressBar *>(progress->progressSheet->cellWidget(0, ProgressTab::Progress));
 
         if (left < 3000 || left > 3601) {
             fail("the title does not show about an hour left");

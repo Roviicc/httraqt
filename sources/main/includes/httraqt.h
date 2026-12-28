@@ -21,15 +21,13 @@
 #include "version.h"
 
 #include <atomic>
+#include <optional>
 
 #include <QMainWindow>
 #include <QWidget>
 #include <QCloseEvent>
 #include <QStringList>
 #include <QString>
-
-#include <QFileSystemModel>
-
 
 #include <QPixmap>
 #include <QMessageBox>
@@ -72,8 +70,15 @@ using namespace std;
 
 #include "ui_mainForm.h"
 
+class Card;
+class MirrorsPage;
+class Overlay;
+class QPushButton;
 class QScrollArea;
-class StartTab;
+class QStackedWidget;
+class Sidebar;
+struct MirrorFilter;
+struct MirrorInfo;
 class NewProjTab;
 class OptionsTab;
 class ConfirmTab;
@@ -129,6 +134,7 @@ class QAction;
 class QActionGroup;
 class QDragEnterEvent;
 class QDragMoveEvent;
+class QDragLeaveEvent;
 class QDropEvent;
 class QEvent;
 class QMenu;
@@ -157,6 +163,9 @@ class MessageBox: public cTranslator
     public:
         /// Shows a modal box with Yes and No for a Question, or OK otherwise, and returns the button clicked.
         static int exec(QWidget *parent, const QString &title, const QString &text, QMessageBox::Icon icon);
+        /// Asks @p text with the buttons @p yes and @p no, which name what they do, and returns true for the first.
+        /// @p danger marks an answer that cannot be undone, and Enter then keeps things as they are.
+        static bool ask(QWidget *parent, const QString &title, const QString &text, const QString &yes, const QString &no, bool danger = false);
         /// Shows the error @p text with @p words in place of its %1, in a plain-text box that scrolls, and waits for OK.
         static void execWords(QWidget *parent, const QString &title, const QString &text, const QString &words);
         /// Shows @p above, the scrolling list @p words and @p below, and returns true if the user answers Yes.
@@ -167,12 +176,6 @@ class MessageBox: public cTranslator
 };
 
 
-class DirModel : public QFileSystemModel
-{
-    public:
-        QVariant headerData ( int section, Qt::Orientation orientation, int role ) const override;
-};
-
 class BrowserLoginHost;
 struct LoginSessionEnd;
 
@@ -182,7 +185,36 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
 
     public:
         HTTraQt(QWidget* parent = 0, Qt::WindowFlags flags = Qt::WindowType::Widget);
-        bool rebuildWorkDirView();
+        /// Creates the base folder when only its last part is missing. Returns false when the current project has something to continue.
+        bool prepareBaseFolder();
+        /// Lists the projects of the base folder again.
+        void refreshMirrors();
+        /// Shows the list. A mirror that runs goes on behind it.
+        void showList();
+        /// Shows the page of the mirror that runs.
+        void showRunning();
+        /// Does the window show the list while a mirror runs?
+        bool showsList() const { return currentTab == ProgressPage && listShown; }
+        /// Runs @p action of MirrorsPage on the project folder @p dir.
+        void mirrorAction(int action, const QString &dir);
+        /// Shows the page of a project that is not running, from what it saved.
+        void showPastMirror(const QString &dir);
+        /// Opens the copy in @p dir in the browser, or says that there is none.
+        void browseMirror(const QString &dir);
+        /// Edits the saved options of the project in @p dir, opening the option page @p page.
+        void editSavedOptions(const QString &dir, int page = 0);
+        /// Opens the preferences: language, theme, notices and default options.
+        void showPreferences();
+        /// The choice of language, one action for each.
+        QActionGroup *languages() const { return langGroup; }
+        /// Returns the first address of the project in the form or in the running mirror.
+        QString currentAddress() const;
+        /// Loads the project named in the form, and keeps what the user typed for a new one. False keeps the form as it is.
+        bool settleProject();
+        /// Starts the mirror that the form describes. Returns false when something must be corrected or looked at first.
+        bool startForm();
+        /// Saves what the form describes without a start.
+        bool saveForm();
         void activatePage(int pagenum);
         void onQuit();
         bool getLangTable();
@@ -210,8 +242,8 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         bool checkContinue(bool msg);
         /// Asks the user, then adds URLS to the running mirror.
         void addDroppedUrls(const QStringList &urls);
-        /// Opens the project @p path names (see projectFromPath()) at its options page and lists it first in the recent projects, or in a new HTTraQt
-        /// after the project page. Returns false and shows an error if it is not found.
+        /// Opens the project @p path names (see projectFromPath()) in the form and lists it first in the recent projects, or in a new HTTraQt
+        /// when this one is busy. Returns false and shows an error if it is not found.
         bool openProjectPath(const QString &path);
         /// Starts another HTTraQt with @p args and returns false if it did not start.
         static bool startWindow(const QStringList &args);
@@ -229,8 +261,10 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         void showProjectTitle();
         /// Puts the first line of the end text for @p end in the window title.
         void showEndTitle(MirrorEnd end);
-        /// Empties the wizard pages, loads the default options and shows the welcome page, as WinHTTrack's new wizard does.
+        /// Empties the wizard pages, loads the default options and shows the list, as WinHTTrack's new wizard does.
         void restartWizard();
+        /// Empties the form and loads the default options, without changing the page.
+        void resetForm();
         /// Returns the first line of the translated text @p textId.
         static QString endLine(int textId);
         /// Returns the value of @p key saved in the profile of the project folder @p dir, or "" if it has none.
@@ -250,7 +284,6 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
     public slots:
         void pauseTransfer();
         void onStopAll();
-        void refreshDirModel();
         void viewLog();
         void viewErrorLog();
 
@@ -258,6 +291,8 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         void closeEvent(QCloseEvent *event) override;
         void dragEnterEvent(QDragEnterEvent *event) override;
         void dragMoveEvent(QDragMoveEvent *event) override;
+        void dragLeaveEvent(QDragLeaveEvent *event) override;
+        void changeEvent(QEvent *event) override;
         /// Opens each dropped file as a project, as WinHTTrack's main frame does.
         void dropEvent(QDropEvent *event) override;
 
@@ -268,8 +303,6 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         void deleteProject();
         void openRecent(QAction *act);
         void browseSites();
-        /// As in WinHTTrack, a double-clicked .whtt opens as a project and any other file in its own program.
-        void openTreeItem(const QModelIndex &index);
         /// Switches panes, as WinHTTrack's F6 does.
         void switchPane();
         void setLang(QAction* mnu);
@@ -330,7 +363,6 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
 
     private:
         /// Each sets up its wizard page before activatePage() shows it. False keeps the current page.
-        void enterStartPage();
         void enterProjectPage();
         bool enterOptionsPage();
         bool enterConfirmPage();
@@ -340,7 +372,7 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         /// When the menu item is checked, beeps and asks for attention.
         void notifyMirrorEnd();
         /// Opens the log window of the current project, brings an open one to the front, or says it has no log.
-        void showLogWindow(bool errors);
+        void showLogWindow(bool errors, const QString &dir = QString());
         QPointer<LogDialog> logWindow; // the open log window, as WinHTTrack keeps one
         QString logWindowDir;
         /// Handles the next queued login wall: asks, opens the browser, rewrites the bundle, reloads it.
@@ -377,7 +409,20 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         /// Fills the recent projects menu from the settings, leaving out projects that are gone.
         void rebuildRecentMenu();
         void createActions();
-        void createStatusBar();
+        void buildWindow();
+        /// Shows the page, the list or the form that currentTab asks for.
+        void showView();
+        /// Marks the list that the shown page belongs to, and counts the projects.
+        void updateSidebar();
+        /// Asks for another base folder, when the saved one is gone.
+        void chooseBaseFolder();
+        /// The name or the folder in the form changed, so the project loaded before is no longer the one meant.
+        void unsettleProject();
+        /// Returns the mirror that runs in this window, for the list.
+        std::optional<MirrorInfo> runningMirror() const;
+        /// Can this window start or edit another project now?
+        bool windowBusy() const;
+        bool listShown = false; ///< the list is in front of the mirror that runs
         /// Returns the project folder this window holds, or "" if New and Open may reuse the window.
         QString heldProjectDir() const;
         /// Should @p event, a drag or a drop on this window, open projects? Pages with their own drop target refuse it.
@@ -386,12 +431,13 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
 
 
     public:
-        QPixmap mainpix;
         QTimer *timerProgressUpdate;
         QTimer *timerDirRefresh;
-        enum Page { StartPage, NewProjPage, OptionsPage, ConfirmPage, ProgressPage, FinalPage, PageCount }; // index in widgets[]
+        enum Page { ListPage, NewProjPage, OptionsPage, ConfirmPage, ProgressPage, FinalPage, PageCount }; // index in widgets[]
         QWidget *widgets[PageCount];
-        StartTab *startTab() const;
+        MirrorsPage *mirrorsPage() const;
+        Sidebar *sidebar;
+        Overlay *formOverlay; ///< holds the New project form
         NewProjTab *newProjTab() const;
         OptionsTab *optionsTab() const;
         ConfirmTab *confirmTab() const;
@@ -403,6 +449,9 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
 
     private:
         QStringList lastDirs;
+        QStackedWidget *pageStack = nullptr; ///< the list, the running mirror and the result
+        QLabel *formTitle;
+        QPushButton *formClose;
         QVector<QAction*> actLangSelect;
         QMenu *langMenu;
         QMenu *recentMenu = nullptr;
@@ -429,8 +478,6 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         bool quitConfirmed = false;
         /// Has a project name passed the project page? File > New then starts a second program.
         bool projectChosen = false;
-        /// Holds the project folder named on the project page when Back left it, as WinHTTrack keeps the name.
-        QString typedProjectDir;
         /// Holds the folder whose options the wizard shows, so Back then Next does not reload them.
         QString wizardOptionsDir;
         /// Do the options shown come from a project's profile, not from the user? It is WinHTTrack's options_from_project.
@@ -444,7 +491,7 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
         httrackp *global_opt;
         int currentTab;
         QSystemTrayIcon* trayIcon = nullptr;
-        /// Scrolls the wizard page when the screen is too small for it.
+        /// Scrolls the form when the screen is too small for it.
         QScrollArea *pagesScroll = nullptr;
 
         /*static*/
@@ -453,7 +500,6 @@ class HTTraQt: public QMainWindow, public Ui::MainWindow, public cTranslator, pu
 
 
         QVector<LangCatalog> catalogs;
-        DirModel dModel;
 
         QMutex mutex;
         EngineLog engineLog;

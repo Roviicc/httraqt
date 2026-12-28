@@ -43,6 +43,8 @@ class optionsBuild : public OptionsPage, private Ui::buildForm
         void updateCleanUrls();
     private:
         void initTextPoints();
+        /// Puts the controls into cards.
+        void arrange();
 
     protected slots:
         virtual void callBuildStringDialog();
