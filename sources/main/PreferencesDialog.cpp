@@ -55,7 +55,7 @@ void PreferencesDialog::build()
         pages << w;
         return column;
     };
-    const auto row = [this](RowCard * card, const QString & name, const QString & help, QWidget * control) {
+    const auto row = [](RowCard * card, const QString & name, const QString & help, QWidget * control) {
         SettingRow *r = new SettingRow(card);
         r->nameLabel()->setText(name);
         r->setHelp(help);
