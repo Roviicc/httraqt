@@ -65,6 +65,10 @@ NewProjTab::NewProjTab(QWidget* parent, Qt::WindowFlags fl)
     label01 = makeLabel(this, Theme::BodyStrong);
     label02 = makeLabel(this, Theme::BodyStrong);
     label03 = makeLabel(this, Theme::Small, Theme::TextSecondary, true);
+    // The hint keeps its line while hidden, so the fields do not move as the user types.
+    QSizePolicy hint = label03->sizePolicy();
+    hint.setRetainSizeWhenHidden(true);
+    label03->setSizePolicy(hint);
     label04 = makeLabel(this, Theme::BodyStrong);
     savedIn = new ElidedLabel(this, Theme::Small, Theme::TextSecondary);
     comboProjName = new QComboBox(this);

@@ -92,8 +92,22 @@ void openForm(const QString &project)
         fail("New project did not open the form");
     }
 
+    // Typing hides or shows the hint below the name, which must not move the fields.
+    const auto nameTop = [] {
+        for (int i = 0; i < 5; i++) { // a layout asks its parents one after the other
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        }
+
+        return projectName()->mapTo(app, QPoint()).y();
+    };
+    const int before = nameTop();
     app->widgets[NewProject]->findChild<QLineEdit *>("editBasePath")->setText(base);
     projectName()->setEditText(project);
+    emit projectName()->lineEdit()->textEdited(project);
+
+    if (nameTop() != before) {
+        fail("typing the project name moved the fields of the form");
+    }
 }
 
 /// Opens "Set options..." on the URL page.
